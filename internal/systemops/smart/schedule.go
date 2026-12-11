@@ -117,6 +117,9 @@ func (s *service) commit(ctx context.Context, tx *transaction) error {
 	if e := storagebase.SecureDirectory(s.root, s.owner, true); e != nil {
 		return e
 	}
+	if e := syncDir(filepath.Dir(s.root)); e != nil {
+		return e
+	}
 	if _, e := os.Lstat(filepath.Join(s.root, "pending.json")); e == nil {
 		return reject("A SMART schedule change needs recovery")
 	} else if !os.IsNotExist(e) {
@@ -213,6 +216,13 @@ func (s *service) recover(ctx context.Context) error {
 		}
 	}
 	for _, unit := range tx.Disable {
+		current, err := s.readFile(unit)
+		if err != nil {
+			return err
+		}
+		if current == nil {
+			continue
+		}
 		if _, e = s.run(ctx, []string{"systemctl", "disable", "--now", unit}, systemops.CommandOptions{}); e != nil {
 			return e
 		}

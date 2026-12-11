@@ -355,3 +355,31 @@ func TestRecoveryFinishesPartiallyPublishedUnitPair(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestRecoveryAfterTimerRemovalDoesNotDisableMissingUnit(t *testing.T) {
+	s := fixture(t)
+	if err := os.Mkdir(s.root, 0700); err != nil {
+		t.Fatal(err)
+	}
+	timer := base + "-short.timer"
+	tx := transaction{Before: map[string]*string{timer: ptr("old timer")}, After: map[string]*string{timer: nil}, Disable: []string{timer}}
+	raw, err := json.Marshal(tx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(s.root, "pending.json"), raw, 0600); err != nil {
+		t.Fatal(err)
+	}
+	s.run = func(_ context.Context, args []string, _ systemops.CommandOptions) ([]byte, error) {
+		if !reflect.DeepEqual(args, []string{"systemctl", "daemon-reload"}) {
+			t.Fatalf("unexpected command: %v", args)
+		}
+		return nil, nil
+	}
+	if err := s.recover(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(s.root, "pending.json")); !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
+}

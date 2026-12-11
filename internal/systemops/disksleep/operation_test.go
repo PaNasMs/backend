@@ -75,3 +75,50 @@ func TestSleepExecuteRechecksPlanAndAuthorizationUnderSharedLock(t *testing.T) {
 		t.Fatal("configuration not applied")
 	}
 }
+
+func TestSleepPlanCanReplaceInvalidConfigAndRejectsChangedBytes(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "hdparm"), []byte("#!/bin/sh\nexit 0\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", root)
+	s := &service{config: filepath.Join(root, "config"), state: filepath.Join(root, "state"), lock: filepath.Join(root, "lock"), run: func(string, ...string) ([]byte, int, error) { return nil, 0, nil }}
+	p := map[string]any{"minutes": json.Number("15")}
+	plan := func() string {
+		t.Helper()
+		raw, err := s.plan(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var result struct {
+			Fingerprint string `json:"fingerprint"`
+		}
+		if err := json.Unmarshal(raw, &result); err != nil {
+			t.Fatal(err)
+		}
+		return result.Fingerprint
+	}
+	if err := os.WriteFile(s.config, []byte("invalid"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	old := plan()
+	if err := os.WriteFile(s.config, []byte("changed invalid"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.execute(p, old, nil); err == nil || !systemops.Unchanged(err) {
+		t.Fatal("changed bytes accepted", err)
+	}
+	stop := errors.New("validated replacement before write")
+	if _, err := s.execute(p, plan(), func() error { return stop }); !errors.Is(err, stop) {
+		t.Fatal(err)
+	}
+	if err := os.Remove(s.config); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(s.config, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.plan(p); err == nil {
+		t.Fatal("read error ignored")
+	}
+}

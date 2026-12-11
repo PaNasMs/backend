@@ -1,8 +1,10 @@
 package disksleep
 
 import (
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"os"
 	"os/exec"
 	"panasms.local/backend/internal/systemops"
 )
@@ -20,16 +22,11 @@ func (s *service) plan(p map[string]any) (json.RawMessage, error) {
 	if _, err = exec.LookPath("hdparm"); err != nil {
 		return nil, fmt.Errorf("The hdparm package is required to configure disk sleep")
 	}
-	previous, err := s.readConfig()
-	if err != nil {
+	previous, err := os.ReadFile(s.config)
+	if err != nil && !os.IsNotExist(err) {
 		return nil, err
 	}
-	state, _ := json.Marshal(previous)
-	var value any
-	if err = systemops.Decode(state, &value); err != nil {
-		return nil, err
-	}
-	fingerprint, err := systemops.Fingerprint("disk.sleep", p, value)
+	fingerprint, err := systemops.Fingerprint("disk.sleep", p, map[string]any{"exists": err == nil, "contents": hex.EncodeToString(previous)})
 	if err != nil {
 		return nil, err
 	}

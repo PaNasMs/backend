@@ -6,7 +6,7 @@ case "${1:-}" in failed-upgrade)
  ;;
  remove|upgrade|deconfigure)
  if [ -e /var/lib/panasms-agent/smart/pending.json ] || [ -L /var/lib/panasms-agent/smart/pending.json ]; then
-  echo 'Recover the SMART schedule transaction with panasms-system-helper smart migrate before package changes.' >&2
+  echo 'Recover the SMART schedule transaction with /usr/lib/panasms/panasms-system-helper smart migrate before package changes.' >&2
   exit 1
  fi
  # A pending repository change is part of the module transaction state: another

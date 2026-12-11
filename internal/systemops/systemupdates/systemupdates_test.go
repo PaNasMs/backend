@@ -613,3 +613,56 @@ func TestLegacyPlanFingerprintsRemainCompatible(t *testing.T) {
 		}
 	}
 }
+
+func TestPolicyTickRespectsBusyModeHistoryAndWindow(t *testing.T) {
+	for _, scenario := range []string{"busy", "recovery", "notify", "stale", "download", "downloaded", "outside-window", "install-failed"} {
+		t.Run(scenario, func(t *testing.T) {
+			s := fixture(t)
+			catalog := catalogFixture(t, s)
+			settings := settings{"stable", "notify", 3}
+			want := ""
+			switch scenario {
+			case "busy":
+				save(t, s, "state.json", state{Phase: "installing"})
+			case "recovery":
+				save(t, s, "state.json", state{Phase: "recovery-required"})
+			case "stale":
+				catalog.CheckedAt = "2026-12-09T00:00:00Z"
+				save(t, s, "catalog.json", catalog)
+				want = "check"
+			case "download":
+				settings.Mode = "download"
+				want = "download"
+			case "downloaded":
+				settings.Mode = "download"
+				save(t, s, "downloaded.json", map[string]any{"version": "0.2.40"})
+			case "outside-window":
+				settings.Mode = "auto"
+			case "install-failed":
+				settings.Mode = "download"
+				save(t, s, "history.json", []state{{Operation: "install", Phase: "failed", Version: "0.2.40"}})
+			}
+			raw, _ := json.Marshal(settings)
+			put(t, s, configPath, raw)
+			put(t, s, binaryPath, []byte("worker"))
+			scheduled := false
+			base := s.run
+			s.run = func(ctx context.Context, args []string, o commandOptions) ([]byte, error) {
+				if args[0] == "systemctl" {
+					scheduled = true
+					return nil, nil
+				}
+				return base(ctx, args, o)
+			}
+			if e := s.tick(context.Background()); e != nil {
+				t.Fatal(e)
+			}
+			if scheduled != (want != "") {
+				t.Fatal("wrong policy decision", scheduled, want)
+			}
+			if want != "" && readState(t, s).Operation != want {
+				t.Fatal(readState(t, s))
+			}
+		})
+	}
+}

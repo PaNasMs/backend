@@ -44,14 +44,15 @@ func recoverOperation(ctx context.Context, req *systemops.Request) (json.RawMess
 			add("SMART state", "Unavailable. Inspect the disk before requesting another test.")
 		}
 		add("Target", target)
-		message = "The interrupted SMART test has not been repeated. Inspect disk status and configured schedules before retrying. Pending schedule configuration is completed by the next schedule operation or package configuration."
+		message = "The interrupted SMART test has not been repeated. Inspect disk status and configured schedules before retrying. Pending schedule configuration is recovered at agent startup or by the next schedule operation. If recovery fails, inspect the agent log and run /usr/lib/panasms/panasms-system-helper smart migrate after resolving the conflict."
 	case req.Action == "disk.sleep":
 		route = "/storage/disks"
 		var state bytes.Buffer
 		if err := disksleep.Command("query", nil, &state); err != nil {
-			return nil, err
+			add("Disk sleep", "Unavailable. Review and save a valid timeout to replace invalid configuration.")
+		} else {
+			add("Disk sleep", json.RawMessage(state.Bytes()))
 		}
-		add("Disk sleep", json.RawMessage(state.Bytes()))
 		message = "Review the configured timeout and service status. The interrupted change has not been repeated."
 	case snapshots.IsAction(req.Action):
 		return snapshots.Recovery(ctx, target, req.Params)

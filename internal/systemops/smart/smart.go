@@ -223,10 +223,10 @@ func Execute(ctx context.Context, a string, p map[string]any, expected string, a
 				return systemops.BeforeMutation(e)
 			}
 		}
-		if e = storagebase.CheckPendingRoots("smart", v.target, v.identity); e != nil {
-			return systemops.BeforeMutation(e)
-		}
 		if a == "smart.schedule" || a == "smart.unschedule" {
+			if e = storagebase.CheckPendingRoots("smart", v.target, v.identity); e != nil {
+				return systemops.BeforeMutation(e)
+			}
 			e = s.configure(ctx, a, p, v)
 		} else {
 			var device storagequery.DeviceIdentity

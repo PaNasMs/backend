@@ -7,7 +7,6 @@ case "${1:-}" in
 esac
 case "${1:-}" in
  abort-upgrade)
-  /usr/lib/panasms/panasms-system-helper smart migrate
   if [ -e /var/lib/panasms-agent/sharing-restore.json ] || [ -L /var/lib/panasms-agent/sharing-restore.json ]; then
    echo 'Sharing rollback is incomplete. Recover the system update before continuing.' >&2
    exit 1
@@ -15,6 +14,7 @@ case "${1:-}" in
   /usr/lib/panasms/panasms-system-helper sharing abort-activation
   /usr/lib/panasms/panasms-system-helper sharing republish >/dev/null
   python3 /usr/lib/panasms/management/sharing_compat.py package-abort
+  /usr/lib/panasms/panasms-system-helper smart migrate || echo 'SMART schedule recovery is incomplete; run /usr/lib/panasms/panasms-system-helper smart migrate.' >&2
  ;;
  configure)
   sharing_rollback=0

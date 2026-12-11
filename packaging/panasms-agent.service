@@ -12,6 +12,7 @@ ExecStartPre=/usr/bin/nsenter --mount=/proc/1/ns/mnt -- /usr/lib/panasms/panasms
 ExecStartPre=-/usr/bin/nsenter --mount=/proc/1/ns/mnt -- /usr/lib/panasms/panasms-system-helper homes recover
 ExecStartPre=/usr/bin/nsenter --mount=/proc/1/ns/mnt -- /usr/lib/panasms/panasms-system-helper modules startup
 ExecStartPre=/usr/bin/nsenter --mount=/proc/1/ns/mnt -- /usr/lib/panasms/panasms-system-helper sharing recover
+ExecStartPre=-/usr/bin/nsenter --mount=/proc/1/ns/mnt -- /usr/lib/panasms/panasms-system-helper smart migrate
 ExecStart=/usr/lib/panasms/start-agent
 KillMode=mixed
 TimeoutStopSec=30min

@@ -62,6 +62,9 @@ func InspectAdded(ctx context.Context, name string) error {
 	if err = saveHealthStatus(root, 0, device, "checking", "", false); err != nil {
 		return err
 	}
+	if err = domain.Close(); err != nil {
+		return err
+	}
 	supported := s.checkAvailable(fs)
 	clean, reason := false, "Check utility is not installed: "+fs
 	if supported {

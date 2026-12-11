@@ -2,7 +2,6 @@ package disksleep
 
 import (
 	"encoding/json"
-
 	"fmt"
 	"os/exec"
 	"panasms.local/backend/internal/systemops"
@@ -42,45 +41,39 @@ func (s *service) plan(p map[string]any) (json.RawMessage, error) {
 }
 
 func Execute(p map[string]any, expected string, authorize func() error) (json.RawMessage, error) {
-	s := defaultService()
-	// Serialize API requests separately: save starts the service which acquires the disk lock.
-	var result json.RawMessage
-	err := s.lockOperation(func() error {
-		if authorize != nil {
-			if e := authorize(); e != nil {
-				return systemops.BeforeMutation(e)
-			}
-		}
+	return defaultService().execute(p, expected, authorize)
+}
+func (s *service) execute(p map[string]any, expected string, authorize func() error) (json.RawMessage, error) {
+	raw, err := json.Marshal(p)
+	if err != nil {
+		return nil, systemops.BeforeMutation(err)
+	}
+	cfg, err := decodeConfig(raw)
+	if err != nil {
+		return nil, systemops.BeforeMutation(err)
+	}
+	err = s.saveChecked(cfg, func() error {
 		plan, err := s.plan(p)
 		if err != nil {
-			return systemops.BeforeMutation(err)
+			return err
 		}
 		var current struct {
 			Fingerprint string `json:"fingerprint"`
 		}
 		if err = json.Unmarshal(plan, &current); err != nil {
-			return systemops.BeforeMutation(err)
-		}
-		if expected == "" || expected != current.Fingerprint {
-			return systemops.BeforeMutation(fmt.Errorf("State has changed. Review a new operation plan."))
-		}
-		raw, _ := json.Marshal(p)
-		cfg, err := decodeConfig(raw)
-		if err != nil {
-			return systemops.BeforeMutation(err)
-		}
-		if err = s.save(cfg); err != nil {
 			return err
 		}
-		result = json.RawMessage(`{"message":"Operation complete. Background synchronization or SMART testing is shown in device status.","target":"all-hdd"}`)
+		if expected == "" || expected != current.Fingerprint {
+			return &systemops.Rejected{Message: "State has changed. Review a new operation plan."}
+		}
+		if authorize != nil {
+			return authorize()
+		}
 		return nil
 	})
-	return result, err
-}
-
-func (s *service) lockOperation(fn func() error) error {
-	copy := *s
-	copy.lock = "/run/panasms-disk-sleep-config.lock"
-	return copy.locked(false, fn)
+	if err != nil {
+		return nil, err
+	}
+	return json.RawMessage(`{"message":"Operation complete. Background synchronization or SMART testing is shown in device status.","target":"all-hdd"}`), nil
 }
 func BusyArrays(name string) (bool, error) { return defaultService().busy(name, map[string]bool{}) }

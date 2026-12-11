@@ -364,10 +364,10 @@ func (s *service) prepareRestore(ctx context.Context, b backupState, p pairSnaps
 	g = restoreGuard{1, transaction, "prepared", b.PairHash, p.Files, current, units, p.Activation, activation}
 	return g, s.saveGuard(g)
 }
-func allowedPair(current, expected, source fileSet, retry bool) bool {
+func allowedPair(current, expected, original, source fileSet, retry bool) bool {
 	for name, w := range expected {
 		c, ok := current[name]
-		if !ok || (!reflect.DeepEqual(c, w) && (!retry || !reflect.DeepEqual(c, source[name]))) {
+		if !ok || (!reflect.DeepEqual(c, w) && !reflect.DeepEqual(c, original[name]) && (!retry || !reflect.DeepEqual(c, source[name]))) {
 			return false
 		}
 	}
@@ -385,7 +385,7 @@ func (s *service) validateRestore(g restoreGuard, retry bool) error {
 	if e != nil {
 		return e
 	}
-	if !allowedPair(a, g.WitnessActivation, g.SourceActivation, retry) || !allowedPair(f, converted(g.Witness), g.Source, retry) {
+	if !allowedPair(a, g.WitnessActivation, g.WitnessActivation, g.SourceActivation, retry) || !allowedPair(f, converted(g.Witness), g.Witness, g.Source, retry) {
 		return reject("Sharing changed after rollback preparation; current files were preserved")
 	}
 	return nil
@@ -418,15 +418,15 @@ func (s *service) restorePair(g restoreGuard) error {
 		return e
 	}
 	for _, pair := range []struct {
-		paths           []string
-		witness, source fileSet
-	}{{sharingFiles, converted(g.Witness), g.Source}, {activationFiles, g.WitnessActivation, g.SourceActivation}} {
+		paths                     []string
+		witness, original, source fileSet
+	}{{sharingFiles, converted(g.Witness), g.Witness, g.Source}, {activationFiles, g.WitnessActivation, g.WitnessActivation, g.SourceActivation}} {
 		for _, path := range pair.paths {
 			live, e := s.snapshot(path)
 			if e != nil {
 				return e
 			}
-			if !reflect.DeepEqual(live, pair.witness[path]) && !reflect.DeepEqual(live, pair.source[path]) {
+			if !reflect.DeepEqual(live, pair.witness[path]) && !reflect.DeepEqual(live, pair.original[path]) && !reflect.DeepEqual(live, pair.source[path]) {
 				return reject("Sharing changed before restoring a publication; current file was preserved")
 			}
 			if e = s.restoreSnapshot(path, pair.source[path]); e != nil {

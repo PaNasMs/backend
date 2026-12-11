@@ -419,6 +419,15 @@ func (s *service) restore(ctx context.Context, boot bool) ([]string, error) {
 		if e = s.healthy(ctx); e != nil {
 			return nil, e
 		}
+		if slices.Contains(g.ResumeUnits, "panasms-cooling.service") {
+			active, e := s.active(ctx, "panasms-cooling.service")
+			if e != nil {
+				return nil, e
+			}
+			if !active {
+				return nil, reject("Independent cooling did not restart after rollback")
+			}
+		}
 	}
 	return g.ResumeUnits, nil
 }

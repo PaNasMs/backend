@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net"
 	"os"
 	"reflect"
 	"strings"
@@ -234,5 +235,81 @@ func TestSnapshotOwnershipPublishedAtomically(t *testing.T) {
 		if e != nil || string(raw) != "source" {
 			t.Fatal("incomplete source published", string(raw), e)
 		}
+	}
+}
+
+func TestBootstrapNormalizesLegacyModesWithoutReplacingInodes(t *testing.T) {
+	s := fixture(t)
+	put(t, s, binaryPath, []byte("native worker"))
+	put(t, s, updateRoot+"/worker/system_updates.py", []byte("retained owner"))
+	put(t, s, updateRoot+"/lock", nil)
+	worker := s.path(updateRoot + "/worker")
+	lock := s.path(updateRoot + "/lock")
+	if e := os.Chmod(worker, 0770); e != nil {
+		t.Fatal(e)
+	}
+	if e := os.Chmod(lock, 0660); e != nil {
+		t.Fatal(e)
+	}
+	before, _ := os.Stat(lock)
+	if e := s.bootstrap(); e != nil {
+		t.Fatal(e)
+	}
+	after, _ := os.Stat(lock)
+	directory, _ := os.Stat(worker)
+	if !os.SameFile(before, after) || after.Mode().Perm() != 0600 || directory.Mode().Perm() != 0700 {
+		t.Fatal("legacy lock replaced or modes unsafe")
+	}
+	f, e := s.locked(context.Background())
+	if e != nil {
+		t.Fatal(e)
+	}
+	f.Close()
+	raw, e := os.ReadFile(worker + "/system_updates.py")
+	if e != nil || string(raw) != "retained owner" {
+		t.Fatal("legacy owner changed", e)
+	}
+}
+func TestCommandKeepsDiagnosticsOutOfParsedOutput(t *testing.T) {
+	s := fixture(t)
+	out, e := s.command(context.Background(), []string{"sh", "-c", "printf '{\"ok\":true}'; printf 'diagnostic' >&2"}, commandOptions{})
+	if e != nil || string(out) != `{"ok":true}` {
+		t.Fatal(string(out), e)
+	}
+	_, e = s.command(context.Background(), []string{"sh", "-c", "printf 'failure detail' >&2; exit 1"}, commandOptions{})
+	if e == nil || !strings.Contains(e.Error(), "failure detail") {
+		t.Fatal(e)
+	}
+}
+func TestDownloadDeadlineAllowsProgressButRejectsStall(t *testing.T) {
+	reader, writer := net.Pipe()
+	defer reader.Close()
+	defer writer.Close()
+	connection := downloadConnection{reader, 200 * time.Millisecond}
+	done := make(chan error, 1)
+	go func() {
+		for i := 0; i < 4; i++ {
+			time.Sleep(80 * time.Millisecond)
+			if _, e := writer.Write([]byte("x")); e != nil {
+				done <- e
+				return
+			}
+		}
+		done <- nil
+	}()
+	started := time.Now()
+	for i := 0; i < 4; i++ {
+		if _, e := connection.Read(make([]byte, 1)); e != nil {
+			t.Fatal(e)
+		}
+	}
+	if e := <-done; e != nil {
+		t.Fatal(e)
+	}
+	if time.Since(started) < connection.idle {
+		t.Fatal("fixture did not exceed total timeout")
+	}
+	if _, e := connection.Read(make([]byte, 1)); e == nil {
+		t.Fatal("stalled read was not bounded")
 	}
 }

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -24,11 +25,33 @@ func trustedURL(raw string) bool {
 	}
 	return strings.HasPrefix(raw, baseURL) || strings.HasPrefix(raw, "https://github.com/PaNasMs/updates/releases/download/")
 }
+
+type downloadConnection struct {
+	net.Conn
+	idle time.Duration
+}
+
+func (c downloadConnection) Read(p []byte) (int, error) {
+	if e := c.SetReadDeadline(time.Now().Add(c.idle)); e != nil {
+		return 0, e
+	}
+	return c.Conn.Read(p)
+}
 func (s *service) downloadURL(ctx context.Context, raw string, limit int64) ([]byte, error) {
 	if !trustedURL(raw) {
 		return nil, reject("Untrusted system update URL")
 	}
-	client := &http.Client{Timeout: 60 * time.Second, CheckRedirect: func(r *http.Request, via []*http.Request) error {
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.DialContext = func(ctx context.Context, network, address string) (net.Conn, error) {
+		c, e := (&net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second}).DialContext(ctx, network, address)
+		if e != nil {
+			return nil, e
+		}
+		return downloadConnection{c, 60 * time.Second}, nil
+	}
+	transport.ResponseHeaderTimeout = 60 * time.Second
+	defer transport.CloseIdleConnections()
+	client := &http.Client{Transport: transport, CheckRedirect: func(r *http.Request, via []*http.Request) error {
 		if r.URL.Scheme != "https" || r.URL.User != nil || len(via) >= 10 {
 			return reject("Insecure system update redirect")
 		}

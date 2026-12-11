@@ -26,7 +26,7 @@ func inactiveError(t *testing.T) error {
 	return e
 }
 func TestInstallAndPairedRollbackPreserveState(t *testing.T) {
-	for _, scenario := range []string{"complete", "install-failure", "health-failure", "backup-failure", "manual-publication-failure"} {
+	for _, scenario := range []string{"complete", "before-unpack-failure", "install-failure", "health-failure", "backup-failure", "manual-publication-failure"} {
 		t.Run(scenario, func(t *testing.T) {
 			s := fixture(t)
 			ctx := context.Background()
@@ -36,7 +36,7 @@ func TestInstallAndPairedRollbackPreserveState(t *testing.T) {
 			put(t, s, "/run/lock/panasms-maintenance.lock", nil)
 			put(t, s, "/etc/panasms/settings-fixture", []byte("original config"))
 			put(t, s, sharingFiles[0], []byte(`{"shares":[]}`))
-			put(t, s, sharingFiles[1], []byte("original publication"))
+			put(t, s, sharingFiles[1], []byte("[fixture]\nroot preexec = /usr/lib/panasms/panasms-system-helper sharing check fixture\n"))
 			put(t, s, activationFiles[0], []byte("original receipt"))
 			put(t, s, "/var/lib/panasms/user-state", []byte("original state"))
 			for _, path := range []string{"/var/lib/panasms/state.db", "/var/lib/panasms-agent/jobs.db"} {
@@ -137,6 +137,9 @@ func TestInstallAndPairedRollbackPreserveState(t *testing.T) {
 						return nil, nil
 					}
 					installs++
+					if scenario == "before-unpack-failure" {
+						return nil, errors.New("failed before unpack")
+					}
 					version = "0.2.40"
 					put(t, s, "/etc/panasms/settings-fixture", []byte("migrated config"))
 					put(t, s, "/var/lib/panasms/user-state", []byte("migrated state"))

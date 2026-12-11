@@ -65,6 +65,13 @@ func (s *service) work(ctx context.Context) error {
 			if e != nil {
 				return e
 			}
+			cooling, e := s.active(ctx, "panasms-cooling.service")
+			if e != nil {
+				return e
+			}
+			if cooling {
+				units = append(units, "panasms-cooling.service")
+			}
 			if v.Retry {
 				var retained []string
 				if e = s.read("active-units.json", &retained); e != nil {

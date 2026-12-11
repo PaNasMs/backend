@@ -1,6 +1,7 @@
 package systemupdates
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -128,7 +129,9 @@ func (s *service) command(ctx context.Context, args []string, o commandOptions) 
 	c.Dir = o.Dir
 	c.Stdin = strings.NewReader(string(o.Input))
 	c.Env = append(append(os.Environ(), "LC_ALL=C", "DEBIAN_FRONTEND=noninteractive"), s.env...)
-	out, err := c.CombinedOutput()
+	var stderr bytes.Buffer
+	c.Stderr = &stderr
+	out, err := c.Output()
 	if err == nil {
 		return out, nil
 	}
@@ -139,6 +142,7 @@ func (s *service) command(ctx context.Context, args []string, o commandOptions) 
 			}
 		}
 	}
+	out = append(out, stderr.Bytes()...)
 	if len(out) > 3000 {
 		out = out[len(out)-3000:]
 	}

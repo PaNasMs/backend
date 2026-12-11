@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 	"syscall"
+
+	"golang.org/x/sys/unix"
 )
 
 const runnerPath = updateRoot + "/worker/runner"
@@ -32,7 +34,57 @@ func (s *service) stage() (string, error) {
 	}
 	return digest, nil
 }
+func (s *service) normalizeLegacyModes() error {
+	if e := s.mkdir(s.path(updateRoot)); e != nil {
+		return e
+	}
+	root, e := os.Stat(s.path(updateRoot))
+	if e != nil {
+		return e
+	}
+	if root.Mode().Perm()&0077 != 0 {
+		return reject("Legacy updater root is not private")
+	}
+	for _, entry := range []struct {
+		name      string
+		directory bool
+		mode      uint32
+	}{{"worker", true, 0700}, {"lock", false, 0600}} {
+		flags := unix.O_RDONLY | unix.O_NOFOLLOW | unix.O_NONBLOCK | unix.O_CLOEXEC
+		if entry.directory {
+			flags |= unix.O_DIRECTORY
+		}
+		fd, e := unix.Open(s.path(updateRoot+"/"+entry.name), flags, 0)
+		if os.IsNotExist(e) {
+			continue
+		}
+		if e != nil {
+			return e
+		}
+		f := os.NewFile(uintptr(fd), entry.name)
+		e = func() error {
+			defer f.Close()
+			st, e := f.Stat()
+			if e != nil {
+				return e
+			}
+			raw := st.Sys().(*syscall.Stat_t)
+			if int(raw.Uid) != s.owner || (!entry.directory && (!st.Mode().IsRegular() || raw.Nlink != 1)) {
+				return reject("Untrusted legacy updater state")
+			}
+			// The private root excludes other users; preserve the inode held by the old worker.
+			return f.Chmod(os.FileMode(entry.mode))
+		}()
+		if e != nil {
+			return e
+		}
+	}
+	return nil
+}
 func (s *service) bootstrap() error {
+	if e := s.normalizeLegacyModes(); e != nil {
+		return e
+	}
 	digest, e := s.stage()
 	if e != nil {
 		return e

@@ -308,3 +308,50 @@ func TestPlanBindsDeviceEpochAndExistingSchedule(t *testing.T) {
 		t.Fatal("schedule change ignored")
 	}
 }
+
+func TestScheduledBusyArrayDoesNotProbeOrStart(t *testing.T) {
+	s := fixture(t)
+	s.resolve = func(p string) (string, error) { return p, nil }
+	s.load = func(context.Context) (*storagequery.Preflight, error) {
+		return &storagequery.Preflight{Inventory: &storagequery.Inventory{Rows: map[string]map[string]any{"/dev/sda": {"type": "disk", "kname": "sda"}}}}, nil
+	}
+	s.busy = func(name string) (bool, error) {
+		if name != "sda" {
+			t.Fatal(name)
+		}
+		return true, nil
+	}
+	s.run = func(context.Context, []string, systemops.CommandOptions) ([]byte, error) {
+		t.Fatal("busy RAID disk was probed")
+		return nil, nil
+	}
+	if err := s.scheduled(context.Background(), "/dev/sda", "long"); err != nil {
+		t.Fatal(err)
+	}
+}
+func TestRecoveryFinishesPartiallyPublishedUnitPair(t *testing.T) {
+	s := fixture(t)
+	if err := os.Mkdir(s.root, 0700); err != nil {
+		t.Fatal(err)
+	}
+	service, timer := base+"-short.service", base+"-short.timer"
+	tx := transaction{Before: map[string]*string{service: ptr("old service"), timer: ptr("old timer")}, After: map[string]*string{service: ptr("new service"), timer: ptr("new timer")}, Restart: []string{timer}}
+	put(t, s, service, "new service")
+	put(t, s, timer, "old timer")
+	raw, _ := json.Marshal(tx)
+	if err := os.WriteFile(filepath.Join(s.root, "pending.json"), raw, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.recover(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	for name, want := range tx.After {
+		got, err := s.readFile(name)
+		if err != nil || !same(got, want) {
+			t.Fatal(name, got, err)
+		}
+	}
+	if err := s.recover(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+}

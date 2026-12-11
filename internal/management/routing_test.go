@@ -38,14 +38,14 @@ func TestRouteEmptyViewRejected(t *testing.T) {
 	}
 }
 
-func TestRouteKnownViewGoesLegacy(t *testing.T) {
+func TestRouteSystemUpdatesRequiresNativeHandler(t *testing.T) {
 	var hit bool
 	r := route(nil, recordingRunner(&hit))
-	if _, err := r(context.Background(), "query", "u", map[string]string{"view": "system-updates"}); err != nil {
-		t.Fatalf("known view: %v", err)
+	if _, err := r(context.Background(), "query", "u", map[string]string{"view": "system-updates"}); err == nil {
+		t.Fatal("missing native update handler must fail")
 	}
-	if !hit {
-		t.Error("known legacy view should reach the legacy runner")
+	if hit {
+		t.Error("system update query must not fall back to Python")
 	}
 }
 

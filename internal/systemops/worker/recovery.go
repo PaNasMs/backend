@@ -22,6 +22,7 @@ import (
 	"panasms.local/backend/internal/systemops/smart"
 	"panasms.local/backend/internal/systemops/snapshots"
 	"panasms.local/backend/internal/systemops/storagebase"
+	"panasms.local/backend/internal/systemops/systemupdates"
 	"panasms.local/backend/internal/systemops/webaccess"
 	"strings"
 	"time"
@@ -35,6 +36,34 @@ func recoverOperation(ctx context.Context, req *systemops.Request) (json.RawMess
 	add := func(label string, value any) { checks = append(checks, map[string]any{"label": label, "value": value}) }
 	target, _ := req.Params["target"].(string)
 	switch {
+	case systemupdates.IsAction(req.Action):
+		raw, err := systemupdates.Query(ctx)
+		if err != nil {
+			return nil, err
+		}
+		var state struct {
+			Installed         map[string]string `json:"installed"`
+			State             json.RawMessage   `json:"state"`
+			RollbackAvailable bool              `json:"rollbackAvailable"`
+		}
+		if err = json.Unmarshal(raw, &state); err != nil {
+			return nil, err
+		}
+		var journal struct {
+			Phase string `json:"phase"`
+		}
+		if err = json.Unmarshal(state.State, &journal); err != nil {
+			return nil, err
+		}
+		add("Installed packages", state.Installed)
+		add("Update journal", state.State)
+		add("Backup available", state.RollbackAvailable)
+		route = "/settings/updates"
+		if journal.Phase == "recovery-required" && state.RollbackAvailable {
+			next = "system.update.rollback"
+		}
+		message = "The independent update worker owns installation recovery. Review its journal and backup before retrying; this check does not start or repeat an update."
+
 	case smart.IsAction(req.Action):
 		route = "/storage/disks"
 		raw, err := smart.Query(ctx, target)

@@ -2,11 +2,11 @@
 Description=Recover interrupted PaNasMs update
 After=local-fs.target
 Before=panasms-agent.service panasms-core.service
-ConditionPathExists=/var/lib/panasms-updates/worker/system_updates.py
+ConditionPathExists=/var/lib/panasms-updates/state.json
 
 [Service]
 Type=oneshot
-ExecStart=/usr/bin/python3 /var/lib/panasms-updates/worker/system_updates.py recover
+ExecStart=/bin/sh -ec 'if [ -x /var/lib/panasms-updates/worker/runner ]; then exec /var/lib/panasms-updates/worker/runner recover; fi; test ! -e /var/lib/panasms-updates/worker/native-owner; exec /usr/bin/python3 /var/lib/panasms-updates/worker/system_updates.py recover'
 TimeoutStartSec=20min
 UMask=0077
 

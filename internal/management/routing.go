@@ -35,7 +35,7 @@ const (
 // (minus job/jobs, which the Go manager serves directly from its own journal)
 // and management/main.py's query dispatch.
 var queryViews = map[string]impl{
-	"system-updates": legacy,
+	"system-updates": goNative,
 	"hostname":       goNative,
 	"web-access":     goNative,
 	// Samba status is obtained through the explicit GO-06 dependency bridge.
@@ -163,11 +163,11 @@ var actionModules = map[string]impl{
 	"smb.unmount":               goNative,
 	"system.poweroff":           goNative,
 	"system.reboot":             goNative,
-	"system.update.check":       legacy,
-	"system.update.download":    legacy,
-	"system.update.install":     legacy,
-	"system.update.rollback":    legacy,
-	"system.update.settings":    legacy,
+	"system.update.check":       goNative,
+	"system.update.download":    goNative,
+	"system.update.install":     goNative,
+	"system.update.rollback":    goNative,
+	"system.update.settings":    goNative,
 	"system.hostname":           goNative,
 	"system.web-port":           goNative,
 	"updates.install":           goNative,

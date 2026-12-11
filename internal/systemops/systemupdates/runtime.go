@@ -1,0 +1,145 @@
+package systemupdates
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"syscall"
+)
+
+const runnerPath = updateRoot + "/worker/runner"
+const ownerPath = updateRoot + "/worker/native-owner"
+
+func (s *service) stage() (string, error) {
+	raw, e := s.readFile(s.path(binaryPath), 128<<20)
+	if e != nil {
+		return "", e
+	}
+	digest := hash(raw)
+	path := s.path(updateRoot + "/worker/native/" + digest + "/panasms-updater")
+	if before, e := s.readFile(path, 128<<20); e == nil {
+		if hash(before) != digest {
+			return "", reject("Staged native updater changed")
+		}
+	} else if os.IsNotExist(e) {
+		if e = s.writeFile(path, raw, 0700); e != nil {
+			return "", e
+		}
+	} else {
+		return "", e
+	}
+	return digest, nil
+}
+func (s *service) bootstrap() error {
+	digest, e := s.stage()
+	if e != nil {
+		return e
+	}
+	raw, e := s.readFile(s.path(updateRoot+"/worker/native/"+digest+"/panasms-updater"), 128<<20)
+	if e != nil {
+		return e
+	}
+	if e = s.writeFile(s.path(runnerPath), raw, 0700); e != nil {
+		return e
+	}
+	// Persistent drop-ins keep recovery runnable when an older package restores its Python unit files.
+	for _, unit := range []string{"panasms-update.service", "panasms-update-recover.service"} {
+		mode := "work"
+		extra := "ExecStopPost=\nExecStopPost=/usr/bin/env PANASMS_UPDATE_RUNTIME=1 " + runnerPath + " recover\n"
+		if unit == "panasms-update-recover.service" {
+			mode = "recover"
+			extra = ""
+		}
+		body := "[Unit]\nConditionPathExists=\n[Service]\nExecStart=\nExecStart=" + runnerPath + " " + mode + "\n" + extra
+		if e = s.writeFile(s.path("/etc/systemd/system/"+unit+".d/panasms-updater.conf"), []byte(body), 0644); e != nil {
+			return e
+		}
+	}
+	return s.writeFile(s.path(ownerPath), []byte(runtimeVersion+"\n"), 0600)
+}
+func (s *service) dispatch(mode string) ([]string, error) {
+	var v state
+	if e := s.read("state.json", &v); e != nil {
+		return nil, e
+	}
+	if !activePhases[v.Phase] && v.Phase != "recovery-required" {
+		if mode == "retry-rollback" {
+			return nil, reject("No failed rollback requires an explicit retry")
+		}
+		return nil, nil
+	}
+	if v.Runtime == "" {
+		// Only a journal without a native owner may retain the pre-migration Python worker.
+		path := s.path(updateRoot + "/worker/system_updates.py")
+		for _, name := range []string{"system_updates.py", "common.py", "sharing_compat.py"} {
+			if _, e := s.readFile(filepath.Join(filepath.Dir(path), name), 4<<20); e != nil {
+				return nil, e
+			}
+		}
+		return []string{"/usr/bin/python3", path, mode}, nil
+	}
+	if v.Runtime != runtimeVersion || !digestPattern.MatchString(v.Worker) || !transactionID.MatchString(v.ID) {
+		return nil, reject("Unsupported update transaction owner")
+	}
+	path := s.path(updateRoot + "/worker/native/" + v.Worker + "/panasms-updater")
+	digest, e := s.fileHash(path)
+	if e != nil {
+		return nil, e
+	}
+	if digest != v.Worker {
+		return nil, reject("Staged native updater changed")
+	}
+	return []string{path, "native-" + mode}, nil
+}
+func Run(ctx context.Context, args []string) error {
+	if os.Geteuid() != 0 {
+		return reject("System updates require root")
+	}
+	if len(args) != 1 {
+		return reject("Choose bootstrap, work, recover, retry-rollback or tick")
+	}
+	s := defaults()
+	mode := args[0]
+	switch mode {
+	case "bootstrap":
+		return s.bootstrap()
+	case "tick":
+		return s.tick(ctx)
+	case "work", "recover", "retry-rollback":
+		argv, e := s.dispatch(mode)
+		if e != nil {
+			return e
+		}
+		if len(argv) == 0 {
+			return nil
+		}
+		return syscall.Exec(argv[0], argv, os.Environ())
+	case "native-work", "native-recover", "native-retry-rollback":
+		var v state
+		if e := s.read("state.json", &v); e != nil {
+			return e
+		}
+		if v.Runtime != runtimeVersion || !digestPattern.MatchString(v.Worker) {
+			return reject("The journal is owned by a different updater")
+		}
+		executable, e := os.Executable()
+		if e != nil {
+			return e
+		}
+		digest, e := s.fileHash(executable)
+		if e != nil {
+			return e
+		}
+		if digest != v.Worker {
+			return reject("The updater does not match the transaction owner")
+		}
+		if mode == "native-work" {
+			return s.work(ctx)
+		}
+		return s.recover(ctx, os.Getenv("PANASMS_UPDATE_RUNTIME") != "1" && mode != "native-retry-rollback", mode == "native-retry-rollback")
+	default:
+		return fmt.Errorf("unknown updater mode: %s", strings.TrimSpace(mode))
+	}
+}

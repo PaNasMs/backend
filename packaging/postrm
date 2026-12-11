@@ -54,6 +54,13 @@ for folder, names in (('/var/lib/panasms-agent/network-access', ('config.json', 
             if path.is_file() and not path.is_symlink() and path.stat().st_uid==0:path.unlink()
         try:directory.rmdir()
         except OSError:pass
+for unit in ('panasms-update.service', 'panasms-update-recover.service'):
+    directory=Path('/etc/systemd/system') / (unit + '.d')
+    path=directory / 'panasms-updater.conf'
+    if not directory.is_symlink() and path.is_file() and not path.is_symlink() and path.stat().st_uid==0:
+        path.unlink()
+        try:directory.rmdir()
+        except OSError:pass
 for folder in ('/usr/lib/panasms/management','/usr/lib/panasms'):
     try:Path(folder).rmdir()
     except OSError:pass

@@ -56,6 +56,7 @@ case "${1:-}" in
   systemd-tmpfiles --create /usr/lib/tmpfiles.d/panasms.conf
   getent group users >/dev/null || groupadd --system users
   /usr/lib/panasms/panasms-system-helper smart migrate
+  /usr/lib/panasms/panasms-updater bootstrap
   systemctl daemon-reload
   systemctl try-restart panasms-network-sharing.service
   /usr/lib/panasms/panasms-oled restore || echo 'OLED display could not start; review Display settings.' >&2

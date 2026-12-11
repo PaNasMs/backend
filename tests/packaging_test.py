@@ -171,6 +171,26 @@ class PackagingTest(unittest.TestCase):
     def test_installer_syntax(self):
         subprocess.run(["bash", "-n", str(ROOT / "scripts/install-prototype.sh")], check=True)
 
+    def purge_script(self, fixture, verifier="true"):
+        # Shell cleanup and native verification have independent fixtures. dpkg
+        # embeds the native executable during the package build.
+        script = (ROOT / "packaging/postrm").read_text()
+        start = script.index(" # BEGIN embedded purge verifier")
+        end = script.index(" # END embedded purge verifier", start)
+        return fixture.rebase(script[:start] + " " + verifier + "\n" + script[end:])
+
+    def test_purge_verifier_failure_precedes_cleanup(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            fixture = MaintenanceFixture(root)
+            keep = root / "etc/panasms/tls.key"
+            keep.parent.mkdir(parents=True)
+            keep.write_bytes(b"retained")
+            result = subprocess.run([str(fixture.bin / "sh"), "-c", self.purge_script(fixture, "false"),
+                                     "postrm", "purge"], env=fixture.env, capture_output=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertEqual(keep.read_bytes(), b"retained")
+
     def test_purge_preserves_unmanaged_files(self):
         with tempfile.TemporaryDirectory() as d:
             root = Path(d)
@@ -190,6 +210,7 @@ class PackagingTest(unittest.TestCase):
                 root / "etc/panasms/panasms.env",
                 root / "etc/panasms/tls.key",
                 root / "etc/panasms/tls.crt",
+                root / "etc/panasms/https.enabled",
                 root / "var/lib/panasms/state.db",
             ]
             for p in owned:
@@ -223,7 +244,7 @@ class PackagingTest(unittest.TestCase):
             runtime.write_text("cache")
             preserved_runtime = root / "run/panasms-filesystems/user-note"
             preserved_runtime.write_text("keep")
-            script = fixture.rebase((ROOT / "packaging/postrm").read_text())
+            script = self.purge_script(fixture)
             path = root / "postrm"
             path.write_text(script)
             env = fixture.env
@@ -271,7 +292,7 @@ class PackagingTest(unittest.TestCase):
             (modules / "fixture/manifest.json").write_text("{}")
             fixture = MaintenanceFixture(root)
             script = root / "postrm"
-            script.write_text(fixture.rebase((ROOT / "packaging/postrm").read_text()))
+            script.write_text(self.purge_script(fixture))
             subprocess.run([str(fixture.bin / "sh"), str(script), "purge"], env=fixture.env, check=True, capture_output=True)
             self.assertFalse((keys / "orphan.pem").exists())
             self.assertEqual({name: (keys / name).read_bytes() for name in official}, official)
@@ -305,7 +326,17 @@ class PackagingTest(unittest.TestCase):
             script = fixture.rebase((ROOT / "packaging/prerm").read_text())
             gate = root / "usr/lib/panasms/panasms-package-hook"
             gate.parent.mkdir(parents=True)
-            gate.write_text('#!/bin/sh\n[ "$1" = removal-check ] && [ -e "$HOME/job-finished" ]\n')
+            gate.write_text(f'#!{sys.executable}\n' + """import os, sqlite3, sys
+from pathlib import Path
+home = Path(os.environ["HOME"])
+if sys.argv[1:] == ["removal-check"]:
+    with sqlite3.connect(home / "jobs.db") as db:
+        busy = db.execute("SELECT COUNT(*) FROM jobs WHERE status IN ('queued','running')").fetchone()[0]
+    sys.exit(bool(busy))
+if sys.argv[1:] == ["remove-transactions"]:
+    sys.exit((home / "pending-transaction").exists())
+sys.exit(1)
+""")
             gate.chmod(0o755)
             helper = root / "usr/lib/panasms/panasms-system-helper"
             helper.parent.mkdir(parents=True, exist_ok=True)
@@ -330,7 +361,12 @@ class PackagingTest(unittest.TestCase):
             with sqlite3.connect(dbpath) as db:
                 db.execute("update jobs set status='succeeded'")
             db.close()
-            (root / "job-finished").touch()
+            pending = root / "pending-transaction"
+            pending.touch()
+            result = subprocess.run([str(fixture.bin / "sh"), str(path), "remove"], env=env, capture_output=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertFalse(log.exists())
+            pending.unlink()
             (root / "activating").touch()
             fixture.mock("sleep", "exit 0\n")
             subprocess.run([str(fixture.bin / "sh"), str(path), "remove"], env=env, capture_output=True, check=True)
@@ -356,7 +392,7 @@ class PackagingTest(unittest.TestCase):
             (root / "etc/panasms").symlink_to(root / "outside", target_is_directory=True)
             fixture = MaintenanceFixture(root)
             p = root / "script"
-            p.write_text(fixture.rebase((ROOT / "packaging/postrm").read_text()))
+            p.write_text(self.purge_script(fixture))
             result = subprocess.run([str(fixture.bin / "sh"), str(p), "purge"],
                                     env=fixture.env, capture_output=True)
             self.assertNotEqual(result.returncode, 0)

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 )
 
@@ -66,6 +67,10 @@ func requireNativeServer(id string, raw []byte) error {
 	executable, err := elf.NewFile(bytes.NewReader(raw))
 	if err != nil || executable.Type != elf.ET_EXEC && executable.Type != elf.ET_DYN {
 		return reject("Update module " + id + " to a release with a native server")
+	}
+	machines := map[string]elf.Machine{"amd64": elf.EM_X86_64, "arm64": elf.EM_AARCH64}
+	if executable.Machine != machines[runtime.GOARCH] || executable.Class != elf.ELFCLASS64 || executable.Data != elf.ELFDATA2LSB {
+		return reject("Module server architecture does not match this host: " + id)
 	}
 	return nil
 }

@@ -7,7 +7,17 @@ if [ "${1:-}" = purge ]; then
  for dir in /etc/panasms /var/lib/panasms /var/lib/panasms-installer /var/lib/panasms-agent; do
   if [ -L "$dir" ]; then echo "Refusing purge through symlink: $dir" >&2; exit 1; fi
  done
- for file in /etc/panasms/panasms.env /etc/panasms/web.env /etc/panasms/tls.key /etc/panasms/tls.crt /var/lib/panasms/state.db /var/lib/panasms/state.db-wal /var/lib/panasms/state.db-shm /var/lib/panasms/state.db.initialized /var/lib/panasms-agent/web-access.lock /var/lib/panasms-agent/sharing.lock /var/lib/panasms-agent/web-access.json /var/lib/panasms-agent/jobs.db /var/lib/panasms-agent/jobs.db-wal /var/lib/panasms-agent/jobs.db-shm /var/lib/panasms-agent/jobs.db.initialized; do
+ # BEGIN embedded purge verifier
+ hook_dir=$(mktemp -d /var/lib/dpkg/panasms-hook.XXXXXXXX)
+trap 'rm -rf -- "$hook_dir"' EXIT
+base64 -d > "$hook_dir/helper.gz" <<'PACKAGE_HOOK'
+@PANASMS_EMBEDDED_HOOK@
+PACKAGE_HOOK
+gzip -dc "$hook_dir/helper.gz" > "$hook_dir/helper"
+chmod 0700 "$hook_dir/helper"
+ "$hook_dir/helper" purge-check '@PANASMS_PACKAGE_VERSION@'
+ # END embedded purge verifier
+ for file in /etc/panasms/panasms.env /etc/panasms/web.env /etc/panasms/tls.key /etc/panasms/tls.crt /etc/panasms/https.enabled /var/lib/panasms/state.db /var/lib/panasms/state.db-wal /var/lib/panasms/state.db-shm /var/lib/panasms/state.db.initialized /var/lib/panasms-agent/web-access.lock /var/lib/panasms-agent/sharing.lock /var/lib/panasms-agent/web-access.json /var/lib/panasms-agent/jobs.db /var/lib/panasms-agent/jobs.db-wal /var/lib/panasms-agent/jobs.db-shm /var/lib/panasms-agent/jobs.db.initialized; do
   rm -f -- "$file"
  done
  owner=$(id -u)
@@ -26,12 +36,14 @@ if [ "${1:-}" = purge ]; then
   shift
   find "$dir" -regextype posix-extended -mindepth 1 -maxdepth 1 -type f "$@" -delete
  }
- clean_matching /var/lib/panasms-installer -uid 0 -regex '.*/(sharing-compat-v1\.json|sharing-native-v1\.json|generated-files|hardware\.json)'
+ clean_matching /var/lib/panasms-installer -uid 0 -regex '.*/(sharing-compat-v1\.json|sharing-native-v1\.json|generated-files|hardware\.json|smb\.conf\.before-sharing)'
  clean_matching /etc/systemd/system -regex '.*/panasms-module-[a-z][a-z0-9-]{1,39}\.service'
  clean_matching /run/panasms-filesystems -uid 0 -regex '.*/[a-zA-Z0-9_-]+\.(json|lock|tmp)'
  clean_matching /usr/lib/panasms/management/__pycache__ -uid 0 -name '*.pyc'
  clean_matching /etc/panasms/module-keys -uid "$owner" ! -name 'panasms-*' -regex '.*/[a-zA-Z0-9_-]{1,64}\.pem'
  clean_matching /var/lib/panasms-agent/backups -uid 0 -regex '.*/[A-Za-z0-9_.-]+\.[0-9]+'
+ clean_matching /var/lib/panasms-agent -uid 0 -name home-move.lock
+ clean_matching /var/lib/panasms-agent/network-native -uid 0 -regex '.*/(boot|pending)\.json'
  clean_matching /var/lib/panasms-agent/network-access -uid 0 -regex '.*/(config\.json|lock)'
  clean_matching /var/lib/panasms-agent/network-sharing -uid 0 -regex '.*/(pending\.json|groups\.json|boot)'
  clean_matching /var/lib/panasms-agent/network-wifi -uid 0 -name pending.json
@@ -40,8 +52,8 @@ if [ "${1:-}" = purge ]; then
   clean_matching "/etc/systemd/system/$unit.d" -uid 0 -name panasms-updater.conf
   rmdir "/etc/systemd/system/$unit.d" 2>/dev/null || true
  done
- rm -f -- /etc/panasms/module-sources.json /etc/panasms/updates.json /etc/panasms/disk-sleep.json /etc/panasms/oled.json /run/lock/panasms-oled-config.lock /etc/panasms/sharing.json /var/lib/panasms-agent/sharing-transaction.json
- for folder in /run/panasms-filesystems /usr/lib/panasms/management/__pycache__ /usr/lib/panasms/management /usr/lib/panasms /var/lib/panasms-agent/network-access /var/lib/panasms-agent/network-sharing /var/lib/panasms-agent/network-wifi /run/panasms-network /var/lib/panasms-agent/backups; do
+ rm -f -- /etc/panasms/module-sources.json /etc/panasms/updates.json /etc/panasms/disk-sleep.json /etc/panasms/oled.json /run/lock/panasms-oled-config.lock /etc/panasms/sharing.json
+ for folder in /run/panasms-filesystems /usr/lib/panasms/management/__pycache__ /usr/lib/panasms/management /usr/lib/panasms /var/lib/panasms-agent/network-native /var/lib/panasms-agent/network-access /var/lib/panasms-agent/network-sharing /var/lib/panasms-agent/network-wifi /run/panasms-network /var/lib/panasms-agent/backups; do
   rmdir "$folder" 2>/dev/null || true
  done
  for timer in /etc/systemd/system/panasms-smart-*.timer; do

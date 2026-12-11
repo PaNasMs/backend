@@ -47,7 +47,7 @@ scripts/build-package-hooks.sh "$stage" "$version"
 printf '/etc/pam.d/panasms\n' > "$stage/DEBIAN/conffiles"
 mkdir -p "$stage/debian"
 printf 'Source: panasms-prototype\nSection: admin\nPriority: optional\nMaintainer: PaNasMs\n\nPackage: panasms-prototype\nArchitecture: any\nDescription: PaNasMs\n' > "$stage/debian/control"
-shared_deps=$(cd "$stage" && dpkg-shlibdeps -O -eusr/lib/panasms/panasms-core -eusr/lib/panasms/panasms-agent -eusr/lib/panasms/panasms-password -eusr/lib/panasms/panasms-system-helper -eusr/lib/panasms/panasms-keys -eusr/lib/panasms/panasms-networkd -eusr/lib/panasms/panasms-oled -eusr/lib/panasms/panasms-updater -eusr/lib/panasms/panasms-admin | sed -n 's/^shlibs:Depends=//p')
+shared_deps=$(cd "$stage" && dpkg-shlibdeps -O -eusr/lib/panasms/panasms-core -eusr/lib/panasms/panasms-agent -eusr/lib/panasms/panasms-password -eusr/lib/panasms/panasms-system-helper -eusr/lib/panasms/panasms-keys -eusr/lib/panasms/panasms-networkd -eusr/lib/panasms/panasms-oled -eusr/lib/panasms/panasms-updater -eusr/lib/panasms/panasms-admin -eusr/lib/panasms/panasms-package-hook | sed -n 's/^shlibs:Depends=//p')
 [ -n "$shared_deps" ] || { echo 'Runtime library dependencies missing' >&2; exit 1; }
 rm "$stage/debian/control"
 rmdir "$stage/debian"

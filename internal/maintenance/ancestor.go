@@ -2,12 +2,13 @@ package maintenance
 
 import (
 	"errors"
-	"golang.org/x/sys/unix"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
+
+	"golang.org/x/sys/unix"
 )
 
 func HoldsExclusiveAncestor(file *os.File, owner uint32) (bool, error) {

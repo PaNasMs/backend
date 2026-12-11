@@ -342,6 +342,8 @@ func PackageHook(ctx context.Context, args []string) error {
 			return modulelifecycle.MigrateNativeUnits()
 		case "clear-bridge":
 			return s.clearDowngradeBridge()
+		case "remove-transactions":
+			return s.checkRemovalTransactions()
 		case "removal-check":
 			return s.removalCheck(ctx)
 		case "configure":
@@ -370,6 +372,8 @@ func PackageHook(ctx context.Context, args []string) error {
 	}
 	if len(args) == 2 {
 		switch args[0] {
+		case "purge-check":
+			return s.checkPurge(args[1])
 		case "downgrade-bridge":
 			return s.addDowngradeBridge(ctx, args[1])
 		case "prepare-activation":

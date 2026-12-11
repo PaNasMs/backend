@@ -21,6 +21,10 @@ case "${1:-}" in failed-upgrade)
   exit 1
  fi
  /usr/lib/panasms/panasms-package-hook removal-check
+ if [ "$1" = remove ]; then
+  /usr/lib/panasms/panasms-package-hook remove-transactions
+  /usr/lib/panasms/panasms-system-helper sharing check-removal
+ fi
  /usr/lib/panasms/panasms-system-helper network-services check-removal
  if [ "$1" = remove ] || { [ "$1" = upgrade ] && [ -n "${2:-}" ] && dpkg --compare-versions "$2" lt "$(dpkg-query -W '-f=${Version}' panasms-prototype)"; }; then
   /usr/lib/panasms/panasms-system-helper raid check-removal

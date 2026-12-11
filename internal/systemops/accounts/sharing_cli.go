@@ -47,6 +47,8 @@ func (s *sharingService) cli(ctx context.Context, args []string, input io.Reader
 	}
 	var result any = map[string]any{}
 	switch args[0] {
+	case "check-removal":
+		return s.authorizeNative(ctx, "remove")
 	case "activate":
 		if err := s.activateSharing(ctx); err != nil {
 			return err

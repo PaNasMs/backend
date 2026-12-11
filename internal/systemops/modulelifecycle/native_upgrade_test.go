@@ -3,6 +3,8 @@ package modulelifecycle
 import (
 	"bytes"
 	"crypto/sha256"
+	"debug/elf"
+	"encoding/binary"
 	"encoding/hex"
 	"os"
 	"path/filepath"
@@ -59,6 +61,12 @@ func TestUpgradeChecksInstalledModulesAndMigratesOnlyOwnedUnitLine(t *testing.T)
 	}
 	install([]byte("#!/usr/bin/env python3\nprint(0)\n"))
 	if err = s.nativeUpgrade(false); err == nil || !strings.Contains(err.Error(), "native server") {
+		t.Fatal(err)
+	}
+	foreignMachine := bytes.Clone(payload)
+	binary.LittleEndian.PutUint16(foreignMachine[18:20], uint16(elf.EM_PPC64))
+	install(foreignMachine)
+	if err = s.nativeUpgrade(false); err == nil || !strings.Contains(err.Error(), "architecture") {
 		t.Fatal(err)
 	}
 	install(payload)

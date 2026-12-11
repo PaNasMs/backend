@@ -5,8 +5,7 @@ import (
 	"encoding/json"
 )
 
-// Native routes use the same mount namespace, bounded output and control pipe
-// as legacy routes. There is no in-process privileged domain execution.
+// The helper runs in the host mount namespace and reports progress over the control pipe.
 func nativeRun(ctx context.Context, mode, user string, body any) (json.RawMessage, error) {
 	return runHelper(ctx, mode, user, body, []string{"/usr/lib/panasms/panasms-system-helper"})
 }

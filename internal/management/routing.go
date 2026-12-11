@@ -9,24 +9,10 @@ import (
 	"panasms.local/backend/internal/modules"
 )
 
-// Routing is the single, explicit decision table for where a management
-// operation runs. Every management query view and mutation action must appear
-// here exactly once. There is deliberately no runtime "try Go, then fall back
-// to Python" behavior (plan §3.3): an operation is routed to exactly one
-// implementation. Native extensions resolve from the installed registry.
-// Python-only extensions retain explicit legacy routing, without retry after
-// native failure.
-//
-// The map value selects exactly one worker. The contract test asserts it stays
-// in sync with the OpenAPI ManagementViews and the Python dispatcher.
-
-// impl selects the implementation backing a route.
 type impl int
 
 const (
-	// legacy routes to the Python management helper over nsenter.
-	legacy impl = iota
-	// goNative routes to the isolated Go helper after its acceptance checks pass.
+	unsupported impl = iota
 	goNative
 )
 
@@ -239,11 +225,6 @@ func RouteInventory() Inventory {
 	return inv
 }
 
-// routeQuery returns the implementation for a query view. Enumerated views come
-// from the table; other non-empty views may be served by an installed module's
-// query extension (main.py load_operations("queries", view), e.g. "files"), so
-// they select the native or Python-only dispatcher. Only an empty view is rejected outright here. Ordinary-user access is enforced
-// separately in serve.
 func routeQuery(view string) (impl, error) {
 	if view == "personal-folders" {
 		return goNative, nil
@@ -252,35 +233,22 @@ func routeQuery(view string) (impl, error) {
 		return dst, nil
 	}
 	if view == "" {
-		return legacy, ErrUnknownView
+		return unsupported, ErrUnknownView
 	}
 	return moduleDestination("queries", view)
 }
 
-// runner is the dispatch seam the Manager calls. router wraps a legacy runner
-// (the Python helper) and consults the routing table to send Go-routed
-// operations to the isolated Go helper instead. Modes plan/execute/recover and
-// query all pass through here.
 type runner func(context.Context, string, string, any) (json.RawMessage, error)
 
-// goRunner invokes the isolated Go helper. A missing runner is an error,
-// never a reason to retry a native operation through Python.
-type goRunner func(ctx context.Context, mode, user string, body any) (json.RawMessage, error)
-
-// route wires legacy + Go runners into a single seam honoring the table.
-func route(native goRunner, fallback runner) runner {
+func route(native runner) runner {
 	return func(ctx context.Context, mode, user string, body any) (json.RawMessage, error) {
-		dst, err := destination(mode, body)
-		if err != nil {
+		if _, err := destination(mode, body); err != nil {
 			return nil, err
 		}
-		if dst == goNative {
-			if native == nil {
-				return nil, errors.New("System handler error")
-			}
-			return native(ctx, mode, user, body)
+		if native == nil {
+			return nil, errors.New("System handler error")
 		}
-		return fallback(ctx, mode, user, body)
+		return native(ctx, mode, user, body)
 	}
 }
 
@@ -306,7 +274,7 @@ func destination(mode string, body any) (impl, error) {
 		return moduleDestination("actions", action)
 
 	}
-	return legacy, errors.New("Unknown operation mode")
+	return unsupported, errors.New("Unknown operation mode")
 }
 
 // bodyString extracts a string field from either a Request or a map body.
@@ -338,13 +306,19 @@ func reservedModuleRoute(kind, name string) bool {
 func moduleDestination(kind, name string) (impl, error) {
 	m, err := modules.Operation(kind, name, reservedModuleRoute)
 	if err != nil {
-		return legacy, err
+		return unsupported, err
 	}
 	if m != nil && m.ID != "files" && kind == "actions" && memberModuleActions[name] {
-		return legacy, errors.New("Module registration uses reserved Files actions")
+		return unsupported, errors.New("Module registration uses reserved Files actions")
 	}
 	if m != nil && m.Operations != "" {
 		return goNative, nil
 	}
-	return legacy, nil
+	if m != nil {
+		return unsupported, errors.New("Update the module to a release with native operations")
+	}
+	if kind == "queries" {
+		return unsupported, ErrUnknownView
+	}
+	return unsupported, ErrUnknownAction
 }

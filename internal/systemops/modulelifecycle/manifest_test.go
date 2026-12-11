@@ -83,6 +83,8 @@ func TestManifestRejectsInvalidPublicationContracts(t *testing.T) {
 
 func TestLegacyReservedModuleRemainsManageable(t *testing.T) {
 	m := fixtureManifest(t)
+	m["operations"] = "bin/server"
+	m["files"].(map[string]any)["bin/server"] = strings.Repeat("a", 64)
 	m["id"] = "power"
 	m["actions"] = []any{"power.run", "power.run"}
 	if err := validateManifest(m, "0.2.34", "amd64", false); err != nil {
@@ -95,6 +97,17 @@ func TestLegacyReservedModuleRemainsManageable(t *testing.T) {
 	m["actions"] = []any{"file.copy", "file.permissions"}
 	if err := validateManifest(m, "0.2.34", "amd64", true); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestLegacyModuleMustUpgradeBeforePublishingOperations(t *testing.T) {
+	for _, installed := range []bool{false, true} {
+		m := fixtureManifest(t)
+		m["queries"] = []any{"example"}
+		m["files"].(map[string]any)["backend/operations.py"] = strings.Repeat("a", 64)
+		if err := validateManifest(m, "0.2.39", "amd64", installed); err == nil || !strings.Contains(err.Error(), "native operations") {
+			t.Fatal(err)
+		}
 	}
 }
 

@@ -274,6 +274,9 @@ func validateManifest(m Manifest, core, architecture string, installing bool) er
 		if !ok {
 			return reject("Invalid module handlers")
 		}
+		if len(handlers) > 0 && text(m, "operations") != "bin/server" {
+			return reject("Update module " + id + " to a release with native operations")
+		}
 		prefix := id
 		if id == "files" && kind == "actions" {
 			prefix = "file"

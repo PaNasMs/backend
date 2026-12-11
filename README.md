@@ -2,7 +2,7 @@
 
 This repository is the Linux server side of [PaNasMs](https://github.com/PaNasMs/panasms)
 (Pavlo's NAS Management System). It contains the Go HTTP/WebSocket core, the privileged Go agent
-and system helpers, the Python system-management adapters, and the scripts that build the
+and system helpers, and the scripts that build the
 `panasms-prototype` (core) and `panasms-cooling` Debian packages. The development base version is recorded in [VERSION](VERSION); published stable versions
 are listed in the [project releases](https://github.com/PaNasMs/panasms/releases).
 
@@ -22,8 +22,7 @@ Raspberry Pi OS 13 ARM64, Debian 13 ARM64/AMD64, Ubuntu 24.04 LTS AMD64 and Armb
   `panasms-networkd`) are Go binaries for account, key, password, network and other system
   operations. Some also run as their own systemd services, such as network access and volume
   access.
-- **Python adapters** in `management/` call Linux tools for the domains that have not moved to Go.
-  Linux stays the source of truth for users, disks, mounts, RAID and network configuration.
+- **Package and administration helpers** handle package transitions, hardware inspection, TLS configuration, maintenance and removal.
 - **Installable modules** (Files, Terminal, Cloud Sync, Containers) run as separate services and
   ship as separate signed packages from their own repositories.
 - **Cooling** (`panasms-cooling`) is a separate package and service, so removing the panel does
@@ -38,7 +37,7 @@ systemd. The Go store packages own SQLite schema creation and migrations. There 
 | --- | --- |
 | [cmd](cmd) | Entry points for core, agent, cooling and the system helpers |
 | [internal](internal) | API, identity, persistence, jobs, metrics, system operations and module integration |
-| [management](management) | Python Linux adapters and module installation/catalog logic |
+| [management](management) | Reference implementation for compatibility tests |
 | [api/openapi.yaml](api/openapi.yaml) | Management API contract |
 | [api/events.md](api/events.md) | Event WebSocket protocol |
 | [packaging](packaging) | Debian hooks, systemd units, udev rules, PAM policy and administration tools |
@@ -222,8 +221,7 @@ Disks backing system, boot or swap are excluded, including disks below encrypted
 maintenance and SMART self-tests postpone standby, and the helper only stops a disk whose SMART
 status it can read. PaNasMs RAID and SMART operations share a lock with the controller. A restart,
 disk replacement, configuration change or monitoring gap restarts the idle interval. Observations
-live in `/run`, so monitoring never writes to data disks. The legacy storage API reaches the Go
-controller through a small Python bridge.
+live in `/run`, so monitoring never writes to data disks. The storage API uses the native controller.
 
 ## Shared folders
 
@@ -457,8 +455,7 @@ records, and does not reset an active hardware condition.
 The agent sends account, group, SSH, session, service, package, power and HTTP-port operations to
 `panasms-system-helper` in the host mount namespace. The helper rechecks Linux identity and access,
 updater state and the confirmed plan before it changes anything. `panasms-system-helper routes`
-prints which operations are native and which still use Python. A native failure never falls back
-to Python.
+lists the supported routes. Unknown operations are rejected before execution.
 
 `panasms-keys` edits SSH keys and removes home contents in a separate process running with the
 target user's credentials. The parent process only removes the verified, empty home directory.
@@ -515,10 +512,7 @@ For an interrupted sharing publication journal, use Shared folders → Restore, 
 `panasms-system-helper sharing recover` as root. Keep an invalid journal and the root-only
 configuration backups for diagnosis instead of deleting them to bypass recovery.
 
-Remaining legacy storage planners still inspect `management/sharing.py` definitions and recognize
-native generated hooks; stopping their managed publications delegates to the native helper.
-Unmigrated routes remain explicitly listed as legacy in the routing inventory. Reference Python
-files are retained for those readers and compatibility tests, not as a mutation fallback.
+The package build checks its staged contents for Python executables, modules and interpreter dependencies. Source builds and compatibility tests still use Python.
 
 ## API contract and migrations
 

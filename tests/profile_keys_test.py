@@ -4,7 +4,7 @@ import tempfile
 import unittest
 import subprocess
 
-m = runpy.run_path(str(Path(__file__).resolve().parents[1] / "packaging/profile-keys.py"))
+m = runpy.run_path(str(Path(__file__).resolve().parents[1] / "tests/fixtures/legacy/profile-keys.py"))
 
 
 class KeysTest(unittest.TestCase):

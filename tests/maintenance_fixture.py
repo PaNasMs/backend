@@ -12,7 +12,7 @@ class MaintenanceFixture:
         self.log = self.root / "service-calls.log"
         self.env = {"PATH": str(self.bin), "HOME": str(self.root), "LC_ALL": "C",
                     "PYTHONDONTWRITEBYTECODE": "1", "FIXTURE_SERVICE_LOG": str(self.log)}
-        for name in ("sh", "rm", "rmdir", "awk", "sed"):
+        for name in ("sh", "rm", "rmdir", "awk", "sed", "id", "stat", "find", "grep"):
             target = shutil.which(name)
             if target is None:
                 raise RuntimeError("Missing fixture tool: " + name)

@@ -1,7 +1,7 @@
+import shutil
 import base64
 import json
 import os
-import runpy
 import sqlite3
 from pathlib import Path
 import subprocess
@@ -43,16 +43,16 @@ class PackagingTest(unittest.TestCase):
             root = Path(folder)
             fixture = MaintenanceFixture(root)
             helper = root / 'usr/lib/panasms/panasms-system-helper'
-            helper.parent.mkdir(parents=True)
+            helper.parent.mkdir(parents=True, exist_ok=True)
             helper.write_text('#!/bin/sh\nprintf "%s\\n" "$*" >> "$FIXTURE_SERVICE_LOG"\n[ "$1" != smart ]\n')
             helper.chmod(0o755)
-            compat = helper.parent / 'management/sharing_compat.py'
-            compat.parent.mkdir()
-            compat.write_text('import os\nwith open(os.environ["FIXTURE_SERVICE_LOG"], "a") as f: f.write("package-abort\\n")\n')
+            compat = helper.parent / 'panasms-package-hook'
+            compat.write_text('#!/bin/sh\nprintf "%s\\n" "$*" >> "$FIXTURE_SERVICE_LOG"\n')
+            compat.chmod(0o755)
             script = fixture.rebase((ROOT / 'packaging/postinst').read_text())
             result = subprocess.run([str(fixture.bin / 'sh'), '-c', script, 'postinst', 'abort-upgrade'], env=fixture.env, capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertEqual(fixture.calls(), ['systemctl enable --now panasms-raid-downgrade.timer', 'sharing abort-activation', 'sharing republish', 'package-abort', 'smart migrate'])
+            self.assertEqual(fixture.calls(), ['systemctl enable --now panasms-raid-downgrade.timer', 'clear-bridge', 'sharing abort-activation', 'sharing republish', 'package-abort', 'smart migrate'])
             self.assertIn('SMART schedule recovery is incomplete', result.stderr)
 
     def test_upgrade_accepts_empty_gecos_fields_but_rejects_other_accounts(self):
@@ -75,6 +75,9 @@ class PackagingTest(unittest.TestCase):
                     "usermod": '#!/bin/sh\nprintf "%s\\n" "$*" > "$TEST_NORMALIZED"\n',
                 }.items():
                     fixture.mock(name, body.removeprefix("#!/bin/sh\n"))
+                hook = root / "usr/lib/panasms/panasms-package-hook"
+                hook.parent.mkdir(parents=True, exist_ok=True)
+                hook.symlink_to(shutil.which("true"))
                 normalized = root / "normalized"
                 result = subprocess.run([str(fixture.bin / "sh"), "-c", fixture.rebase(check), "postinst", "configure"],
                     env=dict(fixture.env,
@@ -119,10 +122,11 @@ class PackagingTest(unittest.TestCase):
         script = (ROOT / "scripts/build-deb.sh").read_text()
         depends = next(line for line in script.splitlines() if line.startswith("Depends: "))
         packages = set(depends.removeprefix("Depends: ").split(", "))
+        self.assertTrue(packages.isdisjoint({"python3", "python3-dbus"}))
         required = {
             "raid": {"mdadm", "initramfs-tools"},
             "storage": {"fdisk", "mount", "util-linux", "parted", "smartmontools", "hdparm"},
-            "network": {"hostapd | network-manager", "wpasupplicant", "python3-dbus", "iw", "dnsmasq-base", "nftables"},
+            "network": {"hostapd | network-manager", "wpasupplicant", "iw", "dnsmasq-base", "nftables"},
             "sharing": {"samba", "samba-common-bin", "smbclient", "cifs-utils", "nfs-common", "nfs-kernel-server", "acl"},
             "accounts": {"passwd", "libpam-modules", "libpam-systemd", "rsync"},
             "registry": {"ca-certificates", "openssl"},
@@ -163,32 +167,6 @@ class PackagingTest(unittest.TestCase):
                 self.assertIn(b"Existing legacy NAS installation", result.stderr)
                 self.assertEqual(sentinel.read_text(), "existing configuration")
                 self.assertEqual(fixture.calls(), [])
-
-    def test_hardware_detection_without_control_writes(self):
-        inspect = runpy.run_path(str(ROOT / "packaging/panasms-inspect-hardware"))["inspect"]
-        with tempfile.TemporaryDirectory() as d:
-            root = Path(d)
-            hw = root / "class/hwmon/hwmon0"
-            hw.mkdir(parents=True)
-            for name, value in {
-                "name": "pwmfan",
-                "fan1_input": "3150",
-                "pwm1": "75",
-                "pwm1_enable": "1",
-            }.items():
-                (hw / name).write_text(value)
-            chip = root / "class/pwm/pwmchip0"
-            chip.mkdir(parents=True)
-            (chip / "npwm").write_text("4")
-            report = inspect(root)
-            self.assertEqual(report["fanControllers"][0]["attributes"]["fan1_input"], "3150")
-            self.assertEqual(report["coolingControl"], "unchanged")
-            self.assertEqual(report["supportedCooling"], {"cpu": False, "disk": False})
-            self.assertEqual((hw / "pwm1").read_text(), "75")
-            self.assertFalse((chip / "export").exists())
-            self.assertEqual(report["errors"], [])
-        with tempfile.TemporaryDirectory() as d:
-            self.assertEqual(inspect(Path(d))["fanControllers"], [])
 
     def test_installer_syntax(self):
         subprocess.run(["bash", "-n", str(ROOT / "scripts/install-prototype.sh")], check=True)
@@ -316,12 +294,12 @@ class PackagingTest(unittest.TestCase):
                 db.execute("insert into jobs values ('running')")
             db.close()
             script = fixture.rebase((ROOT / "packaging/prerm").read_text())
-            db_in_script = root / "var/lib/panasms-agent/jobs.db"
-            db_in_script.parent.mkdir(parents=True)
-            dbpath.rename(db_in_script)
-            dbpath = db_in_script
+            gate = root / "usr/lib/panasms/panasms-package-hook"
+            gate.parent.mkdir(parents=True)
+            gate.write_text('#!/bin/sh\n[ "$1" = removal-check ] && [ -e "$HOME/job-finished" ]\n')
+            gate.chmod(0o755)
             helper = root / "usr/lib/panasms/panasms-system-helper"
-            helper.parent.mkdir(parents=True)
+            helper.parent.mkdir(parents=True, exist_ok=True)
             helper.write_text('#!/bin/sh\nprintf "%s\\n" "helper $*" >> "$FIXTURE_SERVICE_LOG"\n')
             helper.chmod(0o755)
             for name in ("management/storage_reshape.py", "management/wifi.py", "management/sharing.py", "sharing-install.py"):
@@ -343,6 +321,7 @@ class PackagingTest(unittest.TestCase):
             with sqlite3.connect(dbpath) as db:
                 db.execute("update jobs set status='succeeded'")
             db.close()
+            (root / "job-finished").touch()
             (root / "activating").touch()
             fixture.mock("sleep", "exit 0\n")
             subprocess.run([str(fixture.bin / "sh"), str(path), "remove"], env=env, capture_output=True, check=True)

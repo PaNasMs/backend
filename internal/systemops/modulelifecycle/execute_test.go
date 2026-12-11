@@ -168,7 +168,10 @@ func TestExecuteCommitsAndRemovesOnlyOwnedUpload(t *testing.T) {
 
 func serviceUpload(t *testing.T, s lifecycle) string {
 	t.Helper()
-	server := []byte("verified service fixture")
+	server, err := os.ReadFile("/bin/true")
+	if err != nil {
+		t.Fatal(err)
+	}
 	hash := sha256.Sum256(server)
 	raw, key := archiveFixture(t, func(m Manifest, entries *[]archiveEntry) {
 		m["service"] = "bin/server"

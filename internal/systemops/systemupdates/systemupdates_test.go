@@ -192,6 +192,40 @@ func TestLegacyOwnerIsExplicit(t *testing.T) {
 		t.Fatal("terminal transaction restarted")
 	}
 }
+func TestPackageDispatchBeforeAndAfterBootstrap(t *testing.T) {
+	s := fixture(t)
+	if e := os.Remove(s.path(ownerPath)); e != nil {
+		t.Fatal(e)
+	}
+	for _, name := range []string{"system_updates.py", "common.py", "sharing_compat.py"} {
+		put(t, s, updateRoot+"/worker/"+name, []byte("legacy"))
+	}
+	if err := os.Chmod(s.path(updateRoot+"/worker"), 0770); err != nil {
+		t.Fatal(err)
+	}
+	save(t, s, "state.json", state{Phase: "installing"})
+	argv, err := s.packageDispatch("recover")
+	if err != nil || len(argv) != 3 || argv[2] != "recover" || argv[1] != s.path(updateRoot+"/worker/system_updates.py") {
+		t.Fatal(argv, err)
+	}
+	save(t, s, "state.json", state{Phase: "installing", Runtime: runtimeVersion})
+	if _, err = s.packageDispatch("recover"); err == nil {
+		t.Fatal("native journal without runner accepted")
+	}
+	save(t, s, "state.json", state{Phase: "installing"})
+	if err = os.Symlink("missing", s.path(ownerPath)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.packageDispatch("recover"); err == nil {
+		t.Fatal("dangling native marker selected legacy worker")
+	}
+	put(t, s, runnerPath, []byte("retained runner"))
+	argv, err = s.packageDispatch("work")
+	if err != nil || len(argv) != 2 || argv[0] != s.path(runnerPath) || argv[1] != "work" {
+		t.Fatal(argv, err)
+	}
+}
+
 func TestQueueBindsApprovedRelease(t *testing.T) {
 	s := fixture(t)
 	c := catalogFixture(t, s)

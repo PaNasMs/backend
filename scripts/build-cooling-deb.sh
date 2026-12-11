@@ -41,4 +41,5 @@ Maintainer: PaNasMs local development
 Depends: $shared_deps, smartmontools, systemd
 Description: Independent configurable disk cooling controller for PaNasMs
 CONTROL
+python3 scripts/check-runtime-payload.py "$stage"
 dpkg-deb --root-owner-group --build "$stage" "dist/panasms-cooling_${version}_${arch}.deb"

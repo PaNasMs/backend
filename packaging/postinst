@@ -11,15 +11,17 @@ case "${1:-}" in
    echo 'Sharing rollback is incomplete. Recover the system update before continuing.' >&2
    exit 1
   fi
+  /usr/lib/panasms/panasms-package-hook clear-bridge
   /usr/lib/panasms/panasms-system-helper sharing abort-activation
   /usr/lib/panasms/panasms-system-helper sharing republish >/dev/null
-  python3 /usr/lib/panasms/management/sharing_compat.py package-abort
+  /usr/lib/panasms/panasms-package-hook package-abort
   /usr/lib/panasms/panasms-system-helper smart migrate || echo 'SMART schedule recovery is incomplete; run /usr/lib/panasms/panasms-system-helper smart migrate.' >&2
  ;;
  configure)
+  /usr/lib/panasms/panasms-package-hook clear-bridge
   sharing_rollback=0
   if [ -e /var/lib/panasms-agent/sharing-restore.json ] || [ -L /var/lib/panasms-agent/sharing-restore.json ]; then
-   python3 /usr/lib/panasms/management/sharing_compat.py rollback-install "$(dpkg-query -W '-f=${Version}' panasms-prototype)"
+   /usr/lib/panasms/panasms-package-hook rollback-install "$(dpkg-query -W '-f=${Version}' panasms-prototype)"
    sharing_rollback=1
   fi
   if ! getent passwd panasms >/dev/null; then
@@ -57,6 +59,7 @@ case "${1:-}" in
   getent group users >/dev/null || groupadd --system users
   /usr/lib/panasms/panasms-system-helper smart migrate
   /usr/lib/panasms/panasms-updater bootstrap
+  /usr/lib/panasms/panasms-package-hook migrate-module-units
   systemctl daemon-reload
   systemctl try-restart panasms-network-sharing.service
   /usr/lib/panasms/panasms-oled restore || echo 'OLED display could not start; review Display settings.' >&2
@@ -79,13 +82,13 @@ case "${1:-}" in
   if [ "$sharing_rollback" = 0 ] && { [ -z "${2:-}" ] || [ -f /var/lib/panasms-installer/sharing-package-install ]; }; then
    systemctl enable --now panasms-sharing.timer
   else
-   python3 /usr/lib/panasms/management/sharing_compat.py package-resume
+   /usr/lib/panasms/panasms-package-hook package-resume
   fi
   if [ -f /etc/panasms/disk-sleep.json ]; then
    systemctl enable --now panasms-disk-sleep.timer
    systemctl start panasms-disk-sleep.service
   fi
-  python3 /usr/lib/panasms/management/sharing_compat.py configure
+  /usr/lib/panasms/panasms-package-hook configure
   # The public installer configures and starts the panel itself right after this script.
   if [ "${PANASMS_INSTALLER:-}" != 1 ]; then
    echo 'Installed, not started. Run sudo panasms-configure to enable HTTP on port 80.'

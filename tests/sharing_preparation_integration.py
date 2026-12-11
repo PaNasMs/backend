@@ -31,6 +31,13 @@ def command(*args):
     return subprocess.check_output(args, text=True, stderr=subprocess.STDOUT).strip()
 
 
+def installed_capabilities():
+    helper = '/usr/lib/panasms/panasms-package-hook'
+    if Path(helper).is_file():
+        return json.loads(command(helper, 'capabilities'))
+    return json.loads(command('python3', '/usr/lib/panasms/management/sharing_compat.py', 'capabilities'))
+
+
 def prove_guest(expected_uuid):
     assert os.environ.get('PANASMS_TEST_ALLOW_PACKAGE_RESTORE') == '1', 'Explicit package-restore fixture opt-in required'
     assert os.geteuid() == 0
@@ -153,7 +160,7 @@ def run(args, folder):
                 receipt = json.loads(FILES[4].read_bytes())
                 assert receipt['schema'] == 1 and receipt['packageVersion'] == target and len(receipt['nonce']) == 32
                 assert not FILES[5].exists(), 'Native activation did not consume its committed ticket'
-                capability = json.loads(command('python3', '/usr/lib/panasms/management/sharing_compat.py', 'capabilities'))
+                capability = installed_capabilities()
                 assert capability['packageVersion'] == target and capability['pairedRestore'] == 1
                 witness = json.loads(command('/usr/lib/panasms/panasms-system-helper', 'sharing', 'rollback-check'))
                 assert witness['schema'] == 1 and witness['journalsAbsent'] is True
@@ -229,7 +236,7 @@ def run(args, folder):
             else:
                 assert capture() == baseline
             assert not Path('/var/lib/panasms-installer/sharing-package-state.json').exists(), 'Historical old-target package state survived reupgrade'
-            capability = json.loads(command('python3', '/usr/lib/panasms/management/sharing_compat.py', 'capabilities'))
+            capability = installed_capabilities()
             assert capability['packageVersion'] == target and capability['pairedRestore'] == 1
             old.start(units)
             old.healthy()

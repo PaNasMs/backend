@@ -154,7 +154,19 @@ func inspectBundle(source io.ReaderAt, size int64, core, architecture string, ke
 			if file == nil {
 				return nil, reject("Corrupted file: " + relative)
 			}
-			if err = verifyArchiveFile(file, payload[relative].(string)); err != nil {
+			if relative == "bin/server" && (text(manifest, "operations") != "" || text(manifest, "service") != "") {
+				raw, err := archiveBytes(file, maxExpandedArchive)
+				if err != nil {
+					return nil, err
+				}
+				digest := sha256.Sum256(raw)
+				if hex.EncodeToString(digest[:]) != payload[relative].(string) {
+					return nil, reject("Corrupted file: " + relative)
+				}
+				if err = requireNativeServer(id, raw); err != nil {
+					return nil, err
+				}
+			} else if err = verifyArchiveFile(file, payload[relative].(string)); err != nil {
 				return nil, err
 			}
 			consumed[prefix+relative] = true

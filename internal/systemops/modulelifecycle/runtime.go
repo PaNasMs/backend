@@ -45,7 +45,6 @@ User=root
 Group=panasms
 AmbientCapabilities=CAP_SETUID CAP_SETGID
 EnvironmentFile=/etc/panasms/panasms.env
-Environment=PYTHONPATH=/usr/lib/panasms/management
 ExecStart=%s/%s/bin/server
 Restart=on-failure
 RestartSec=3

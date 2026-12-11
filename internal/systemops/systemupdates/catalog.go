@@ -118,6 +118,20 @@ func (s *service) check(ctx context.Context) (catalog, error) {
 			return data, reject("Update catalog is older than the previously verified catalog")
 		}
 	}
+	version := ""
+	if len(data.Releases) > 0 {
+		var entry release
+		if e = json.Unmarshal(data.Releases[0], &entry); e != nil {
+			return data, e
+		}
+		if entry.Version == "" {
+			return data, reject("Release version is missing")
+		}
+		if _, e = s.run(ctx, []string{"dpkg", "--validate-version", entry.Version}, commandOptions{}); e != nil {
+			return data, e
+		}
+		version = entry.Version
+	}
 	// Keep signed release metadata intact for provenance and plan fingerprints.
 	var document map[string]json.RawMessage
 	if e = json.Unmarshal(raw, &document); e != nil {
@@ -128,13 +142,13 @@ func (s *service) check(ctx context.Context) (catalog, error) {
 	if e = s.save("catalog.json", document); e != nil {
 		return data, e
 	}
-	version := ""
-	if len(data.Releases) > 0 {
-		var entry release
-		if e = json.Unmarshal(data.Releases[0], &entry); e != nil {
-			return data, e
-		}
-		version = entry.Version
+
+	var current state
+	if e = s.read("state.json", &current); e != nil {
+		return data, e
+	}
+	if current.Operation != "check" {
+		version = ""
 	}
 	return data, s.phase(ctx, "checking", version)
 }

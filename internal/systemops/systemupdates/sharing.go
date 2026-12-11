@@ -411,18 +411,7 @@ func (s *service) restoreSnapshot(path string, x fileSnapshot) error {
 		}
 		return syncDir(filepath.Dir(path))
 	}
-	if e := s.writeFile(path, x.Data, os.FileMode(x.Mode)); e != nil {
-		return e
-	}
-	f, e := os.OpenFile(path, os.O_RDONLY, 0)
-	if e != nil {
-		return e
-	}
-	defer f.Close()
-	if e = f.Chown(int(x.UID), int(x.GID)); e != nil {
-		return e
-	}
-	return f.Sync()
+	return s.writeOwned(path, x.Data, os.FileMode(x.Mode), int(x.UID), int(x.GID))
 }
 func (s *service) restorePair(g restoreGuard) error {
 	if e := s.validateRestore(g, true); e != nil {

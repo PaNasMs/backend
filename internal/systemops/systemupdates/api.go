@@ -268,27 +268,45 @@ func (s *service) queue(ctx context.Context, a, version string) error {
 	if e != nil {
 		return e
 	}
+	guardID := ""
 	if a == "system.update.rollback" {
 		var b backupState
 		if e = s.read("backup.json", &b); e != nil {
 			return e
 		}
-		if old, e := s.retryTransaction(b.PairHash); e != nil {
+		guardID, e = s.retryTransaction(b.PairHash)
+		if e != nil {
 			return e
-		} else if old != "" {
-			id = old
+		}
+		if guardID != "" {
+			id = guardID
 		}
 	}
-	worker, e := s.stage()
-	if e != nil {
-		return e
+	retry := a == "system.update.rollback" && previous.Phase == "recovery-required"
+	runtime, worker := runtimeVersion, ""
+	if retry {
+		if !transactionID.MatchString(previous.ID) {
+			return reject("Invalid retained update transaction")
+		}
+		if guardID != "" && guardID != previous.ID {
+			return reject("Another sharing rollback requires recovery")
+		}
+		if _, e = s.dispatch("work"); e != nil {
+			return e
+		}
+		id, runtime, worker = previous.ID, previous.Runtime, previous.Worker
+	} else {
+		worker, e = s.stage()
+		if e != nil {
+			return e
+		}
 	}
 	if a != "system.update.rollback" || previous.Phase != "recovery-required" {
 		if e = s.save("active-units.json", []string{}); e != nil {
 			return e
 		}
 	}
-	v := state{ID: id, Operation: strings.TrimPrefix(a, "system.update."), Phase: "queued", StartedAt: s.timestamp(), Version: version, Runtime: runtimeVersion, Worker: worker, Retry: a == "system.update.rollback" && previous.Phase == "recovery-required"}
+	v := state{ID: id, Operation: strings.TrimPrefix(a, "system.update."), Phase: "queued", StartedAt: s.timestamp(), Version: version, Runtime: runtime, Worker: worker, Retry: retry}
 	if v.Operation != "rollback" {
 		q, e := s.query(ctx)
 		if e != nil {
@@ -310,7 +328,11 @@ func (s *service) queue(ctx context.Context, a, version string) error {
 		return e
 	}
 	if _, e = s.run(ctx, []string{"systemctl", "start", "--no-block", "panasms-update.service"}, commandOptions{Timeout: 30 * time.Second}); e != nil {
-		v.Phase = "failed"
+		if retry {
+			v = previous
+		} else {
+			v.Phase = "failed"
+		}
 		v.Error = e.Error()
 		v.FinishedAt = s.timestamp()
 		if se := s.save("state.json", v); se != nil {
@@ -349,7 +371,14 @@ func (s *service) phase(ctx context.Context, phase, version string) error {
 	}
 	return s.publish(ctx)
 }
-func (s *service) finish(ctx context.Context, phase string, cause error) error {
+
+type finalizedError struct{ cause error }
+
+func (e *finalizedError) Error() string {
+	return "Update outcome committed; reporting failed: " + e.cause.Error()
+}
+func (e *finalizedError) Unwrap() error { return e.cause }
+func (s *service) finish(ctx context.Context, phase string, cause error) (result error) {
 	var v state
 	if e := s.read("state.json", &v); e != nil {
 		return e
@@ -364,6 +393,11 @@ func (s *service) finish(ctx context.Context, phase string, cause error) error {
 	if e := s.save("state.json", v); e != nil {
 		return e
 	}
+	defer func() {
+		if result != nil {
+			result = &finalizedError{result}
+		}
+	}()
 	var h []state
 	if e := s.read("history.json", &h); e != nil {
 		return e

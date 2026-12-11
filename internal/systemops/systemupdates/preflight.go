@@ -162,15 +162,15 @@ func (s *service) preflightPolicy(ctx context.Context, version string, worker, r
 	if strings.TrimSpace(string(b)) != "" && !recovering {
 		return reject("Repair the interrupted Debian package operation before updating PaNasMs")
 	}
-	var fs unix.Statfs_t
 	path := s.path(updateRoot)
 	if _, e = os.Stat(path); os.IsNotExist(e) {
 		path = filepath.Dir(path)
 	}
-	if e = unix.Statfs(path, &fs); e != nil {
+	available, e := s.freeSpace(path)
+	if e != nil {
 		return e
 	}
-	if fs.Bavail*uint64(fs.Bsize) <= 1<<30 {
+	if available <= 1<<30 {
 		return reject("At least 1 GiB of free space is required for update and rollback")
 	}
 	info, e := os.ReadFile(s.path("/etc/os-release"))

@@ -36,17 +36,18 @@ type settings struct {
 	Hour    int    `json:"hour"`
 }
 type state struct {
-	ID         string          `json:"id,omitempty"`
-	Operation  string          `json:"operation,omitempty"`
-	Phase      string          `json:"phase,omitempty"`
-	StartedAt  string          `json:"startedAt,omitempty"`
-	FinishedAt string          `json:"finishedAt,omitempty"`
-	Version    string          `json:"version,omitempty"`
-	Error      string          `json:"error"`
-	Runtime    string          `json:"runtime,omitempty"`
-	Worker     string          `json:"worker,omitempty"`
-	Approved   json.RawMessage `json:"approved,omitempty"`
-	Retry      bool            `json:"retry,omitempty"`
+	ID                  string          `json:"id,omitempty"`
+	Operation           string          `json:"operation,omitempty"`
+	Phase               string          `json:"phase,omitempty"`
+	StartedAt           string          `json:"startedAt,omitempty"`
+	FinishedAt          string          `json:"finishedAt,omitempty"`
+	Version             string          `json:"version,omitempty"`
+	Error               string          `json:"error"`
+	Runtime             string          `json:"runtime,omitempty"`
+	Worker              string          `json:"worker,omitempty"`
+	Approved            json.RawMessage `json:"approved,omitempty"`
+	Retry               bool            `json:"retry,omitempty"`
+	ApprovalInvalidated bool            `json:"approvalInvalidated,omitempty"`
 }
 type packageEntry struct {
 	Name   string `json:"name"`
@@ -86,19 +87,25 @@ type commandOptions struct {
 	Accepted []int
 }
 type service struct {
-	prefix string
-	owner  int
-	now    func() time.Time
-	run    func(context.Context, []string, commandOptions) ([]byte, error)
-	fetch  func(context.Context, string, int64) ([]byte, error)
-	env    []string
-	wait   func(time.Duration)
+	prefix    string
+	owner     int
+	now       func() time.Time
+	run       func(context.Context, []string, commandOptions) ([]byte, error)
+	fetch     func(context.Context, string, int64) ([]byte, error)
+	env       []string
+	wait      func(time.Duration)
+	freeSpace func(string) (uint64, error)
 }
 
 func defaults() *service {
 	s := &service{owner: 0, now: time.Now, wait: time.Sleep}
 	s.run = s.command
 	s.fetch = s.downloadURL
+	s.freeSpace = func(path string) (uint64, error) {
+		var fs unix.Statfs_t
+		e := unix.Statfs(path, &fs)
+		return fs.Bavail * uint64(fs.Bsize), e
+	}
 	return s
 }
 func (s *service) path(p string) string {
@@ -115,6 +122,9 @@ func (s *service) command(ctx context.Context, args []string, o commandOptions) 
 	ctx, cancel := context.WithTimeout(ctx, o.Timeout)
 	defer cancel()
 	c := exec.CommandContext(ctx, args[0], args[1:]...)
+	c.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	c.Cancel = func() error { return syscall.Kill(-c.Process.Pid, syscall.SIGKILL) }
+	c.WaitDelay = time.Second
 	c.Dir = o.Dir
 	c.Stdin = strings.NewReader(string(o.Input))
 	c.Env = append(append(os.Environ(), "LC_ALL=C", "DEBIAN_FRONTEND=noninteractive"), s.env...)
@@ -193,6 +203,9 @@ func syncDir(path string) error {
 	return f.Sync()
 }
 func (s *service) writeFile(path string, b []byte, mode os.FileMode) error {
+	return s.writeOwned(path, b, mode, -1, -1)
+}
+func (s *service) writeOwned(path string, b []byte, mode os.FileMode, uid, gid int) error {
 	if e := s.mkdir(filepath.Dir(path)); e != nil {
 		return e
 	}
@@ -211,6 +224,12 @@ func (s *service) writeFile(path string, b []byte, mode os.FileMode) error {
 		return e
 	}
 	defer os.Remove(f.Name())
+	if uid >= 0 || gid >= 0 {
+		if e = f.Chown(uid, gid); e != nil {
+			f.Close()
+			return e
+		}
+	}
 	if e = f.Chmod(mode); e == nil {
 		_, e = f.Write(b)
 	}

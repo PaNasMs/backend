@@ -118,6 +118,14 @@ func (s *service) work(ctx context.Context) error {
 			return reject("No release is available in this channel")
 		}
 		if len(v.Approved) == 0 || !sameRelease(v.Approved, data.Releases[0]) {
+			var invalidated state
+			if e = s.read("state.json", &invalidated); e != nil {
+				return e
+			}
+			invalidated.ApprovalInvalidated = true
+			if e = s.save("state.json", invalidated); e != nil {
+				return e
+			}
 			return reject("The release changed after approval. Review a new operation plan.")
 		}
 		var entry release
@@ -244,6 +252,10 @@ func (s *service) work(ctx context.Context) error {
 	if e == nil {
 		return nil
 	}
+	var finalized *finalizedError
+	if errors.As(e, &finalized) {
+		return e
+	}
 	if mutated {
 		// A failed manual restore is never repeated implicitly in the same process.
 		if v.Operation != "rollback" {
@@ -253,6 +265,9 @@ func (s *service) work(ctx context.Context) error {
 				e = fmt.Errorf("%w; recovery: %v", e, re)
 			}
 		}
+		return errors.Join(e, s.finish(ctx, "recovery-required", e))
+	}
+	if v.Retry {
 		return errors.Join(e, s.finish(ctx, "recovery-required", e))
 	}
 	if len(units) > 0 {
@@ -311,6 +326,9 @@ func (s *service) recover(ctx context.Context, boot, retry bool) error {
 		}
 		return s.finish(ctx, "rolled-back", errors.New(message))
 	}
+	if v.Retry && activePhases[v.Phase] {
+		return s.finish(ctx, "recovery-required", errors.New("Rollback retry interrupted before restoration; explicit recovery is still required"))
+	}
 	if activePhases[v.Phase] {
 		var units []string
 		if e = s.read("active-units.json", &units); e != nil {
@@ -355,7 +373,7 @@ func (s *service) tick(ctx context.Context) error {
 		}
 		version = entry.Version
 		for _, h := range q.History {
-			if (h.Operation == "install" || h.Operation == "download" || h.Operation == "rollback") && h.Version == version && (h.Phase == "failed" || h.Phase == "rolled-back" || h.Phase == "recovery-required") {
+			if !h.ApprovalInvalidated && (h.Operation == "install" || h.Operation == "download" || h.Operation == "rollback") && h.Version == version && (h.Phase == "failed" || h.Phase == "rolled-back" || h.Phase == "recovery-required") {
 				return nil
 			}
 		}

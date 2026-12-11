@@ -26,7 +26,7 @@ func inactiveError(t *testing.T) error {
 	return e
 }
 func TestInstallAndPairedRollbackPreserveState(t *testing.T) {
-	for _, scenario := range []string{"complete", "install-failure", "health-failure", "backup-failure"} {
+	for _, scenario := range []string{"complete", "install-failure", "health-failure", "backup-failure", "manual-publication-failure"} {
 		t.Run(scenario, func(t *testing.T) {
 			s := fixture(t)
 			ctx := context.Background()
@@ -88,12 +88,15 @@ func TestInstallAndPairedRollbackPreserveState(t *testing.T) {
 				commands = append(commands, slices.Clone(args))
 				switch args[0] {
 				case "dpkg-query":
+					if scenario == "manual-publication-failure" && readState(t, s).Phase == "rolled-back" {
+						return nil, errors.New("publication query failed")
+					}
 					return []byte("installed " + version), nil
 				case "dpkg":
 					switch args[1] {
 					case "--print-architecture":
 						return []byte("amd64"), nil
-					case "--audit", "--compare-versions":
+					case "--audit", "--compare-versions", "--validate-version":
 						return nil, nil
 					case "--force-confold":
 						restores++
@@ -154,10 +157,22 @@ func TestInstallAndPairedRollbackPreserveState(t *testing.T) {
 			}
 			save(t, s, "state.json", state{ID: strings.Repeat("a", 32), Runtime: runtimeVersion, Operation: "install", Phase: "queued", Approved: testRelease()})
 			e := s.work(ctx)
+			if scenario == "manual-publication-failure" {
+				if e != nil {
+					t.Fatal(e)
+				}
+				save(t, s, "state.json", state{ID: strings.Repeat("b", 32), Runtime: runtimeVersion, Operation: "rollback", Phase: "queued", Version: "0.2.39"})
+				e = s.work(ctx)
+			}
 			v := readState(t, s)
 			switch scenario {
 			case "complete":
 				if e != nil || v.Phase != "complete" || installs != 1 || restores != 0 {
+					t.Fatalf("%+v installs=%d restores=%d err=%v", v, installs, restores, e)
+				}
+			case "manual-publication-failure":
+				var committed *finalizedError
+				if !errors.As(e, &committed) || v.Phase != "rolled-back" || installs != 1 || restores != 1 {
 					t.Fatalf("%+v installs=%d restores=%d err=%v", v, installs, restores, e)
 				}
 			case "backup-failure":
@@ -256,7 +271,11 @@ func TestSharingLockKeepsLegacyInodeAndModes(t *testing.T) {
 func TestRollbackRetryRetainsServiceResumeState(t *testing.T) {
 	s := fixture(t)
 	put(t, s, binaryPath, []byte("worker"))
-	save(t, s, "state.json", state{Phase: "recovery-required"})
+	digest, e := s.stage()
+	if e != nil {
+		t.Fatal(e)
+	}
+	save(t, s, "state.json", state{ID: strings.Repeat("a", 32), Runtime: runtimeVersion, Worker: digest, Phase: "recovery-required"})
 	save(t, s, "active-units.json", []string{"panasms-core.service", "panasms-agent.service"})
 	base := s.run
 	s.run = func(ctx context.Context, args []string, o commandOptions) ([]byte, error) {

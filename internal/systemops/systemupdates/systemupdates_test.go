@@ -25,6 +25,7 @@ func fixture(t *testing.T) *service {
 	s.owner = os.Getuid()
 	s.now = func() time.Time { return time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC) }
 	s.wait = func(time.Duration) {}
+	s.freeSpace = func(string) (uint64, error) { return 2 << 30, nil }
 	s.run = func(_ context.Context, args []string, _ commandOptions) ([]byte, error) {
 		switch args[0] {
 		case "dpkg-query":
@@ -542,6 +543,7 @@ func TestRealGPGVerification(t *testing.T) {
 	}
 	s := fixture(t)
 	home := t.TempDir()
+	t.Cleanup(func() { _ = exec.Command("gpgconf", "--homedir", home, "--kill", "gpg-agent").Run() })
 	run := func(args ...string) []byte {
 		t.Helper()
 		c := exec.Command("gpg", append([]string{"--homedir", home, "--batch", "--pinentry-mode", "loopback", "--passphrase", ""}, args...)...)
@@ -662,6 +664,52 @@ func TestPolicyTickRespectsBusyModeHistoryAndWindow(t *testing.T) {
 			}
 			if want != "" && readState(t, s).Operation != want {
 				t.Fatal(readState(t, s))
+			}
+		})
+	}
+}
+
+func TestExplicitRetryKeepsOriginalTransactionOwner(t *testing.T) {
+	for _, runtime := range []string{"", runtimeVersion} {
+		t.Run("runtime-"+runtime, func(t *testing.T) {
+			s := fixture(t)
+			put(t, s, binaryPath, []byte("original native worker"))
+			digest, e := s.stage()
+			if e != nil {
+				t.Fatal(e)
+			}
+			for _, name := range []string{"system_updates.py", "common.py", "sharing_compat.py"} {
+				put(t, s, updateRoot+"/worker/"+name, []byte("original legacy worker"))
+			}
+			if runtime == "" {
+				digest = ""
+			}
+			previous := state{ID: strings.Repeat("b", 32), Runtime: runtime, Worker: digest, Phase: "recovery-required"}
+			save(t, s, "state.json", previous)
+			put(t, s, binaryPath, []byte("new installed worker"))
+			base := s.run
+			s.run = func(ctx context.Context, args []string, o commandOptions) ([]byte, error) {
+				if args[0] == "systemctl" {
+					return nil, nil
+				}
+				return base(ctx, args, o)
+			}
+			if e = s.queue(context.Background(), "system.update.rollback", "0.2.39"); e != nil {
+				t.Fatal(e)
+			}
+			current := readState(t, s)
+			if current.ID != previous.ID || current.Runtime != previous.Runtime || current.Worker != previous.Worker {
+				t.Fatalf("retained owner replaced: %+v", current)
+			}
+			args, e := s.dispatch("work")
+			if e != nil {
+				t.Fatal(e)
+			}
+			if runtime == "" && args[0] != "/usr/bin/python3" {
+				t.Fatal(args)
+			}
+			if runtime != "" && !strings.Contains(args[0], digest) {
+				t.Fatal(args)
 			}
 		})
 	}

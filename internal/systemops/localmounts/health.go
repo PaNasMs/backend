@@ -17,7 +17,7 @@ func (s *service) checkFilesystem(ctx context.Context, source, fs string, repair
 	}
 	tool := checkers[fs]
 	flags := []string{"-n"}
-	if fs == "ntfs3" {
+	if fs == "ntfs3" || fs == "ntfs" {
 		tool = "ntfs-3g.probe"
 		flags = []string{"--readwrite"}
 	}
@@ -68,6 +68,10 @@ func saveHealth(root string, owner int, device storagequery.DeviceIdentity, clea
 	if clean {
 		status = "clean"
 	}
+	return saveHealthStatus(root, owner, device, status, reason, repair)
+}
+
+func saveHealthStatus(root string, owner int, device storagequery.DeviceIdentity, status, reason string, repair bool) error {
 	data, err := json.Marshal(healthState{device.DiskSequence + ":" + device.DeviceNumber, status, reason, repair, float64(time.Now().UnixNano()) / 1e9})
 	if err != nil {
 		return err

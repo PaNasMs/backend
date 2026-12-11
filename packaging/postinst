@@ -7,6 +7,7 @@ case "${1:-}" in
 esac
 case "${1:-}" in
  abort-upgrade)
+  /usr/lib/panasms/panasms-system-helper smart migrate
   if [ -e /var/lib/panasms-agent/sharing-restore.json ] || [ -L /var/lib/panasms-agent/sharing-restore.json ]; then
    echo 'Sharing rollback is incomplete. Recover the system update before continuing.' >&2
    exit 1
@@ -54,6 +55,7 @@ case "${1:-}" in
   fi
   systemd-tmpfiles --create /usr/lib/tmpfiles.d/panasms.conf
   getent group users >/dev/null || groupadd --system users
+  /usr/lib/panasms/panasms-system-helper smart migrate
   systemctl daemon-reload
   systemctl try-restart panasms-network-sharing.service
   /usr/lib/panasms/panasms-oled restore || echo 'OLED display could not start; review Display settings.' >&2

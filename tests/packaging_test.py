@@ -18,7 +18,7 @@ class PackagingTest(unittest.TestCase):
     def test_pending_module_transaction_blocks_package_before_any_calls(self):
         # A crash during a repository change leaves only the source intent; it
         # must block package changes like a pending module journal does.
-        markers = ('var/lib/panasms-modules/.transaction', 'etc/panasms/module-sources.pending.json')
+        markers = ('var/lib/panasms-modules/.transaction', 'etc/panasms/module-sources.pending.json', 'var/lib/panasms-agent/smart/pending.json')
         for script_name, action in [('preinst', 'upgrade'), ('prerm', 'upgrade'), ('prerm', 'remove'), ('prerm', 'deconfigure')]:
             for marker, symlink in [(marker, symlink) for marker in markers for symlink in (False, True)]:
                 with self.subTest(script=script_name, action=action, marker=marker, symlink=symlink), tempfile.TemporaryDirectory() as folder:
@@ -34,7 +34,7 @@ class PackagingTest(unittest.TestCase):
                     result = subprocess.run([str(fixture.bin / 'sh'), '-c', script, script_name, action],
                                             env=fixture.env, capture_output=True, text=True)
                     self.assertNotEqual(result.returncode, 0)
-                    self.assertIn('Recover pending module transactions', result.stderr)
+                    self.assertIn('Recover the SMART schedule transaction' if '/smart/' in marker else 'Recover pending module transactions', result.stderr)
                     self.assertEqual(fixture.calls(), [])
                     self.assertTrue(pending.is_symlink() if symlink else pending.is_dir())
 

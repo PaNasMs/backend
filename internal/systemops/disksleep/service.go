@@ -198,8 +198,15 @@ func (s *service) apply(disable bool) error {
 		return s.writeState(current)
 	})
 }
-func (s *service) save(cfg *config) error {
+func (s *service) save(cfg *config) error { return s.saveChecked(cfg, nil) }
+
+func (s *service) saveChecked(cfg *config, check func() error) error {
 	if err := s.locked(false, func() error {
+		if check != nil {
+			if err := check(); err != nil {
+				return systemops.BeforeMutation(err)
+			}
+		}
 		raw, _ := json.Marshal(cfg)
 		if err := systemops.AtomicWrite(s.config, string(raw), 0600); err != nil {
 			return err

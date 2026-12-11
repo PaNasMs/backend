@@ -18,7 +18,7 @@ class PackagingTest(unittest.TestCase):
     def test_pending_module_transaction_blocks_package_before_any_calls(self):
         # A crash during a repository change leaves only the source intent; it
         # must block package changes like a pending module journal does.
-        markers = ('var/lib/panasms-modules/.transaction', 'etc/panasms/module-sources.pending.json')
+        markers = ('var/lib/panasms-modules/.transaction', 'etc/panasms/module-sources.pending.json', 'var/lib/panasms-agent/smart/pending.json')
         for script_name, action in [('preinst', 'upgrade'), ('prerm', 'upgrade'), ('prerm', 'remove'), ('prerm', 'deconfigure')]:
             for marker, symlink in [(marker, symlink) for marker in markers for symlink in (False, True)]:
                 with self.subTest(script=script_name, action=action, marker=marker, symlink=symlink), tempfile.TemporaryDirectory() as folder:
@@ -34,9 +34,26 @@ class PackagingTest(unittest.TestCase):
                     result = subprocess.run([str(fixture.bin / 'sh'), '-c', script, script_name, action],
                                             env=fixture.env, capture_output=True, text=True)
                     self.assertNotEqual(result.returncode, 0)
-                    self.assertIn('Recover pending module transactions', result.stderr)
+                    self.assertIn('Recover the SMART schedule transaction' if '/smart/' in marker else 'Recover pending module transactions', result.stderr)
                     self.assertEqual(fixture.calls(), [])
                     self.assertTrue(pending.is_symlink() if symlink else pending.is_dir())
+
+    def test_abort_upgrade_finishes_sharing_before_smart_failure(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            fixture = MaintenanceFixture(root)
+            helper = root / 'usr/lib/panasms/panasms-system-helper'
+            helper.parent.mkdir(parents=True)
+            helper.write_text('#!/bin/sh\nprintf "%s\\n" "$*" >> "$FIXTURE_SERVICE_LOG"\n[ "$1" != smart ]\n')
+            helper.chmod(0o755)
+            compat = helper.parent / 'management/sharing_compat.py'
+            compat.parent.mkdir()
+            compat.write_text('import os\nwith open(os.environ["FIXTURE_SERVICE_LOG"], "a") as f: f.write("package-abort\\n")\n')
+            script = fixture.rebase((ROOT / 'packaging/postinst').read_text())
+            result = subprocess.run([str(fixture.bin / 'sh'), '-c', script, 'postinst', 'abort-upgrade'], env=fixture.env, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(fixture.calls(), ['systemctl enable --now panasms-raid-downgrade.timer', 'sharing abort-activation', 'sharing republish', 'package-abort', 'smart migrate'])
+            self.assertIn('SMART schedule recovery is incomplete', result.stderr)
 
     def test_upgrade_accepts_empty_gecos_fields_but_rejects_other_accounts(self):
         script = (ROOT / "packaging/postinst").read_text()

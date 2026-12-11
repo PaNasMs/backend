@@ -20,9 +20,11 @@ import (
 	"panasms.local/backend/internal/auth"
 	"panasms.local/backend/internal/systemops"
 	"panasms.local/backend/internal/systemops/accounts"
+	"panasms.local/backend/internal/systemops/disksleep"
 	"panasms.local/backend/internal/systemops/folders"
 	"panasms.local/backend/internal/systemops/host"
 	"panasms.local/backend/internal/systemops/hostname"
+	"panasms.local/backend/internal/systemops/smart"
 	"panasms.local/backend/internal/systemops/webaccess"
 )
 
@@ -192,6 +194,8 @@ func changing() (bool, error) {
 }
 func query(ctx context.Context, view, target, user string) (json.RawMessage, error) {
 	switch view {
+	case "smart":
+		return smart.Query(ctx, target)
 	case "module-sources", "module-catalog":
 		return modulelifecycle.CatalogQuery(ctx, view)
 	case "modules":
@@ -231,6 +235,12 @@ func query(ctx context.Context, view, target, user string) (json.RawMessage, err
 	return host.Query(ctx, view, target)
 }
 func plan(ctx context.Context, action string, p map[string]any, user string) (json.RawMessage, error) {
+	if smart.IsAction(action) {
+		return smart.Plan(ctx, action, p)
+	}
+	if action == "disk.sleep" {
+		return disksleep.Plan(p)
+	}
 	if snapshots.IsAction(action) {
 		return snapshots.Plan(ctx, action, p)
 	}
@@ -286,6 +296,16 @@ func plan(ctx context.Context, action string, p map[string]any, user string) (js
 	return host.Plan(ctx, action, p)
 }
 func execute(ctx context.Context, action string, p map[string]any, r *systemops.Reporter) (json.RawMessage, error) {
+	if smart.IsAction(action) {
+		expected, _ := ctx.Value(validatedPlanKey{}).(string)
+		authorize, _ := ctx.Value(moduleAuthorizationKey{}).(func() error)
+		return smart.Execute(ctx, action, p, expected, authorize, r)
+	}
+	if action == "disk.sleep" {
+		expected, _ := ctx.Value(validatedPlanKey{}).(string)
+		authorize, _ := ctx.Value(moduleAuthorizationKey{}).(func() error)
+		return disksleep.Execute(p, expected, authorize)
+	}
 	if snapshots.IsAction(action) {
 		expected, _ := ctx.Value(validatedPlanKey{}).(string)
 		authorize, _ := ctx.Value(moduleAuthorizationKey{}).(func() error)

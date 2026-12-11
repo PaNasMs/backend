@@ -97,6 +97,7 @@ func cachedHealth(path, sys, state string) any {
 
 var calendarPattern = regexp.MustCompile(`(?m)^OnCalendar=(Mon|Tue|Wed|Thu|Fri|Sat|Sun) \*-\*-\* (\d{2}):00:00$`)
 var smartTestPattern = regexp.MustCompile(`(?m)^ExecStart=/usr/sbin/smartctl -t (short|long) `)
+var nativeSmartTestPattern = regexp.MustCompile(`(?m)^ExecStart=/usr/lib/panasms/panasms-system-helper smart scheduled /dev/[a-zA-Z0-9_./:-]+ (short|long) 1 -$`)
 var schedulePattern = regexp.MustCompile(`(?m)^# PaNasMs schedule: (.+)$`)
 
 func smartSchedules(serial, root string, now time.Time) (any, []map[string]any, error) {
@@ -107,7 +108,11 @@ func smartSchedules(serial, root string, now time.Time) (any, []map[string]any, 
 	hash := sha256.Sum256([]byte(serial))
 	base := fmt.Sprintf("panasms-smart-%x", hash[:8])
 	calendar := calendarPattern.FindStringSubmatch(readText(filepath.Join(root, base+".timer")))
-	test := smartTestPattern.FindStringSubmatch(readText(filepath.Join(root, base+".service")))
+	service := readText(filepath.Join(root, base+".service"))
+	test := smartTestPattern.FindStringSubmatch(service)
+	if len(test) == 0 {
+		test = nativeSmartTestPattern.FindStringSubmatch(service)
+	}
 	var legacy any
 	order := []string{}
 	byTest := map[string]map[string]any{}

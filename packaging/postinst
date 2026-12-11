@@ -14,6 +14,7 @@ case "${1:-}" in
   /usr/lib/panasms/panasms-system-helper sharing abort-activation
   /usr/lib/panasms/panasms-system-helper sharing republish >/dev/null
   python3 /usr/lib/panasms/management/sharing_compat.py package-abort
+  /usr/lib/panasms/panasms-system-helper smart migrate || echo 'SMART schedule recovery is incomplete; run /usr/lib/panasms/panasms-system-helper smart migrate.' >&2
  ;;
  configure)
   sharing_rollback=0
@@ -54,6 +55,7 @@ case "${1:-}" in
   fi
   systemd-tmpfiles --create /usr/lib/tmpfiles.d/panasms.conf
   getent group users >/dev/null || groupadd --system users
+  /usr/lib/panasms/panasms-system-helper smart migrate
   systemctl daemon-reload
   systemctl try-restart panasms-network-sharing.service
   /usr/lib/panasms/panasms-oled restore || echo 'OLED display could not start; review Display settings.' >&2

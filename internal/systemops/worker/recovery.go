@@ -1,11 +1,13 @@
 package worker
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"os"
 	"panasms.local/backend/internal/systemops"
 	"panasms.local/backend/internal/systemops/accounts"
+	"panasms.local/backend/internal/systemops/disksleep"
 	"panasms.local/backend/internal/systemops/folders"
 	"panasms.local/backend/internal/systemops/host"
 	"panasms.local/backend/internal/systemops/hostname"
@@ -17,6 +19,7 @@ import (
 	"panasms.local/backend/internal/systemops/networkmounts"
 	"panasms.local/backend/internal/systemops/partitionfs"
 	"panasms.local/backend/internal/systemops/raid"
+	"panasms.local/backend/internal/systemops/smart"
 	"panasms.local/backend/internal/systemops/snapshots"
 	"panasms.local/backend/internal/systemops/storagebase"
 	"panasms.local/backend/internal/systemops/webaccess"
@@ -32,6 +35,25 @@ func recoverOperation(ctx context.Context, req *systemops.Request) (json.RawMess
 	add := func(label string, value any) { checks = append(checks, map[string]any{"label": label, "value": value}) }
 	target, _ := req.Params["target"].(string)
 	switch {
+	case smart.IsAction(req.Action):
+		route = "/storage/disks"
+		raw, err := smart.Query(ctx, target)
+		if err == nil {
+			add("SMART state", raw)
+		} else {
+			add("SMART state", "Unavailable. Inspect the disk before requesting another test.")
+		}
+		add("Target", target)
+		message = "The interrupted SMART test has not been repeated. Inspect disk status and configured schedules before retrying. Pending schedule configuration is recovered at agent startup or by the next schedule operation. If recovery fails, inspect the agent log and run /usr/lib/panasms/panasms-system-helper smart migrate after resolving the conflict."
+	case req.Action == "disk.sleep":
+		route = "/storage/disks"
+		var state bytes.Buffer
+		if err := disksleep.Command("query", nil, &state); err != nil {
+			add("Disk sleep", "Unavailable. Review and save a valid timeout to replace invalid configuration.")
+		} else {
+			add("Disk sleep", json.RawMessage(state.Bytes()))
+		}
+		message = "Review the configured timeout and service status. The interrupted change has not been repeated."
 	case snapshots.IsAction(req.Action):
 		return snapshots.Recovery(ctx, target, req.Params)
 	case luks.IsAction(req.Action):

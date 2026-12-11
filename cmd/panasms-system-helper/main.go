@@ -19,14 +19,17 @@ import (
 	"panasms.local/backend/internal/systemops/disksleep"
 	"panasms.local/backend/internal/systemops/folders"
 	"panasms.local/backend/internal/systemops/hostname"
+	"panasms.local/backend/internal/systemops/localmounts"
 	"panasms.local/backend/internal/systemops/modulelifecycle"
 	"panasms.local/backend/internal/systemops/network"
 	"panasms.local/backend/internal/systemops/networkaccess"
 	"panasms.local/backend/internal/systemops/networknative"
 	"panasms.local/backend/internal/systemops/raid"
+	"panasms.local/backend/internal/systemops/smart"
 	"panasms.local/backend/internal/systemops/volumeaccess"
 	"panasms.local/backend/internal/systemops/webaccess"
 	"panasms.local/backend/internal/systemops/worker"
+	"strconv"
 
 	"panasms.local/backend/internal/management"
 	"panasms.local/backend/internal/powercontrol"
@@ -34,6 +37,34 @@ import (
 )
 
 func main() {
+	if len(os.Args) >= 2 && (os.Args[1] == "smart" || os.Args[1] == "fs-check") {
+		if os.Geteuid() != 0 {
+			os.Exit(1)
+		}
+		var err error
+		switch {
+		case len(os.Args) == 3 && os.Args[1] == "fs-check":
+			err = localmounts.InspectAdded(context.Background(), os.Args[2])
+		case len(os.Args) == 3 && os.Args[1] == "smart" && os.Args[2] == "downgrade":
+			err = smart.Downgrade(context.Background())
+		case len(os.Args) == 3 && os.Args[1] == "smart" && os.Args[2] == "migrate":
+			err = smart.Migrate(context.Background())
+		case len(os.Args) == 7 && os.Args[1] == "smart" && os.Args[2] == "scheduled":
+			var weeks int
+			weeks, err = strconv.Atoi(os.Args[5])
+			if err == nil {
+				err = smart.Scheduled(context.Background(), os.Args[3], os.Args[4], weeks, os.Args[6])
+			}
+		default:
+			err = fmt.Errorf("Unknown storage health command")
+		}
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
+
 	if len(os.Args) == 3 && os.Args[1] == "raid" && os.Args[2] == "advance" {
 		if os.Geteuid() != 0 {
 			os.Exit(1)

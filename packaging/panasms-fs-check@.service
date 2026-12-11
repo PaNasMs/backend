@@ -5,9 +5,9 @@ After=dev-%i.device
 
 [Service]
 Type=oneshot
-ExecStart=/usr/bin/python3 -B /usr/lib/panasms/management/filesystem_health.py %I
+ExecStart=/usr/lib/panasms/panasms-system-helper fs-check %I
 TimeoutStartSec=3700
-RuntimeDirectory=panasms-filesystems
+RuntimeDirectory=panasms-filesystems panasms-storage
 RuntimeDirectoryMode=0700
 RuntimeDirectoryPreserve=yes
 UMask=0077

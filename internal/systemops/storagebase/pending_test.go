@@ -85,3 +85,27 @@ func TestPendingIgnoresOnlyTrustedUncommittedWriterTemps(t *testing.T) {
 		t.Fatal("unsafe temp ignored")
 	}
 }
+
+func TestHealthWorkersRespectPendingStorageTransactions(t *testing.T) {
+	root := t.TempDir()
+	os.Chmod(root, 0700)
+	roots := []PendingRoot{{root, "partitionfs"}}
+	identity := storagequery.StorageIdentity{BootID: "boot", Devices: []storagequery.DeviceIdentity{{Path: "/dev/sda", DeviceNumber: "8:0", DiskSequence: "11"}}}
+	for _, domain := range []string{"smart", "filesystem-health"} {
+		if !storageDomain(domain) {
+			t.Fatalf("health worker domain rejected: %s", domain)
+		}
+		if err := checkPendingRoots(roots, os.Getuid(), domain, "/dev/sda", identity); err != nil {
+			t.Fatal(err)
+		}
+		raw, _ := json.Marshal(TransactionEnvelope{Schema: 1, Domain: "partitionfs", Action: "partition.create", Target: "/dev/sda", Identity: identity, Phase: "pending"})
+		path := filepath.Join(root, "disk.json")
+		if err := os.WriteFile(path, raw, 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := checkPendingRoots(roots, os.Getuid(), domain, "/dev/sda", identity); err == nil {
+			t.Fatal("unfinished partition operation ignored")
+		}
+		os.Remove(path)
+	}
+}

@@ -477,7 +477,7 @@ func (s *service) prepare(ctx context.Context, action string, p map[string]any, 
 var checkers = map[string]string{"vfat": "fsck.fat", "exfat": "fsck.exfat", "ext2": "e2fsck", "ext3": "e2fsck", "ext4": "e2fsck"}
 
 func (s *service) checkAvailable(fs string) bool {
-	if fs == "ntfs3" {
+	if fs == "ntfs3" || fs == "ntfs" {
 		return s.tool("ntfs-3g.probe")
 	}
 	return s.repairAvailable(fs)

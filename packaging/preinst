@@ -34,7 +34,7 @@ if [ "${1:-}" = install ] && [ ! -f /var/lib/panasms-installer/generated-files ]
    exit 1
   fi
  done
- if getent passwd panasms >/dev/null; then
+ if getent passwd panasms >/dev/null && [ ! -f /var/lib/panasms-installer/created-user ]; then
   echo 'Unmanaged panasms account already exists; installation stopped.' >&2
   exit 1
  fi

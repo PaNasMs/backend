@@ -198,6 +198,12 @@ class PackagingTest(unittest.TestCase):
                 p = root / "var/lib/panasms-agent" / name
                 p.write_text("owned")
                 owned.append(p)
+            records = [root / "var/lib/panasms-installer" / name for name in
+                       ("sharing-compat-v1.json", "sharing-native-v1.json", "hardware.json", "generated-files")]
+            for record in records:
+                record.write_text("completed package state")
+            retained_account = root / "var/lib/panasms-installer/created-user"
+            retained_account.touch()
             backup = root / "var/lib/panasms-agent/backups/fstab.123456"
             backup.write_text("old config")
             pycache = root / "usr/lib/panasms/management/__pycache__/main.cpython-313.pyc"
@@ -228,6 +234,9 @@ class PackagingTest(unittest.TestCase):
             self.assertEqual(sentinel.read_text(), "user data")
             self.assertEqual(data.read_text(), "storage")
             self.assertEqual(preserved.read_text(), "independent cooling")
+            for record in records:
+                self.assertEqual(record.exists(), os.geteuid() != 0)
+            self.assertTrue(retained_account.is_file())
             self.assertEqual(backup.exists(), os.geteuid() != 0)
             self.assertEqual(pycache.exists(), os.geteuid() != 0)
             self.assertEqual(runtime.exists(), os.geteuid() != 0)

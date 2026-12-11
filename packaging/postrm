@@ -26,6 +26,7 @@ if [ "${1:-}" = purge ]; then
   shift
   find "$dir" -regextype posix-extended -mindepth 1 -maxdepth 1 -type f "$@" -delete
  }
+ clean_matching /var/lib/panasms-installer -uid 0 -regex '.*/(sharing-compat-v1\.json|sharing-native-v1\.json|generated-files|hardware\.json)'
  clean_matching /etc/systemd/system -regex '.*/panasms-module-[a-z][a-z0-9-]{1,39}\.service'
  clean_matching /run/panasms-filesystems -uid 0 -regex '.*/[a-zA-Z0-9_-]+\.(json|lock|tmp)'
  clean_matching /usr/lib/panasms/management/__pycache__ -uid 0 -name '*.pyc'
@@ -53,6 +54,7 @@ if [ "${1:-}" = purge ]; then
  systemctl daemon-reload || true
 if [ "${1:-}" = remove ] || [ "${1:-}" = purge ]; then systemctl try-restart avahi-daemon.service || true; fi
  rmdir /var/lib/panasms-agent 2>/dev/null || true
+ rmdir /etc/panasms/module-keys 2>/dev/null || true
  rmdir /etc/panasms /var/lib/panasms 2>/dev/null || true
  if [ -f /var/lib/panasms-installer/created-user ]; then
   echo 'Dedicated locked service account panasms retained for a later reinstall. To remove it, check that no files are owned by it (find / -xdev -user panasms) and run: sudo deluser --system panasms'

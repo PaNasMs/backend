@@ -1,6 +1,7 @@
 package systemupdates
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -65,6 +66,29 @@ type activationReceipt struct {
 	Source  activationSource `json:"source"`
 }
 
+func validActivationSource(src activationSource) bool {
+	if src.Fresh {
+		return src == (activationSource{Fresh: true})
+	}
+	return src.Schema == 1 && src.Version != "" && src.Paired == 1
+}
+func decodePackageMetadata(raw []byte, target any) error {
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &fields); err != nil {
+		return err
+	}
+	if fields == nil {
+		return reject("Invalid package metadata")
+	}
+	for _, v := range fields {
+		if string(v) == "null" {
+			return reject("Invalid null package metadata value")
+		}
+	}
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.DisallowUnknownFields()
+	return decoder.Decode(target)
+}
 func (s *service) putJSON(path string, v any) error {
 	raw, e := json.Marshal(v)
 	if e != nil {
@@ -115,12 +139,12 @@ func (s *service) verifyMarker(version string, removed bool) (packageMarker, err
 	if !item.Exists || item.Mode != 0600 {
 		return m, reject("Sharing compatibility preparation is not verified")
 	}
-	if e = json.Unmarshal(item.Data, &m); e != nil {
+	if e = decodePackageMetadata(item.Data, &m); e != nil {
 		return m, e
 	}
 	_, native := m.Files[hookPath]
 	paths := evidencePaths(native)
-	if m.Schema != 1 || m.Version != version || len(m.Files) != len(paths) {
+	if m.Schema != 1 || native && !m.Native || m.Version != version || len(m.Files) != len(paths) {
 		return m, reject("Sharing compatibility preparation is not verified")
 	}
 	for _, p := range paths {

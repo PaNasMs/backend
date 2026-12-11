@@ -117,6 +117,16 @@ func (s *service) prepareFresh(target string) error {
 		return e
 	}
 	for _, en := range entries {
+		if en.Name() == "created-user" {
+			record, err := s.snapshot(installerRoot + "/created-user")
+			if err != nil {
+				return err
+			}
+			if !record.Exists || len(record.Data) != 0 {
+				return reject("Invalid installer service account record")
+			}
+			continue
+		}
 		if en.Name() != filepath.Base(installMarker) && en.Name() != filepath.Base(activationFiles[1]) {
 			return reject("Previous setup records remain after package removal")
 		}
@@ -137,7 +147,7 @@ func (s *service) prepareFresh(target string) error {
 	}
 	if exists.Exists {
 		var previous activationTicket
-		if e = json.Unmarshal(exists.Data, &previous); e != nil {
+		if e = decodePackageMetadata(exists.Data, &previous); e != nil {
 			return e
 		}
 		ticket.Nonce = previous.Nonce
@@ -286,10 +296,10 @@ func (s *service) prepareReinstall(ctx context.Context, target, old string) erro
 	r := activation[activationFiles[0]]
 	var receipt activationReceipt
 	if r.Exists {
-		if e = json.Unmarshal(r.Data, &receipt); e != nil {
+		if e = decodePackageMetadata(r.Data, &receipt); e != nil {
 			return e
 		}
-		if r.Mode != 0600 || receipt.Schema != 1 || !transactionID.MatchString(receipt.Nonce) || receipt.Version == "" || (!receipt.Source.Fresh && (receipt.Source.Schema != 1 || receipt.Source.Paired != 1 || receipt.Source.Version == "")) {
+		if r.Mode != 0600 || receipt.Schema != 1 || !transactionID.MatchString(receipt.Nonce) || receipt.Version == "" || !validActivationSource(receipt.Source) {
 			return reject("Invalid native sharing receipt")
 		}
 	}

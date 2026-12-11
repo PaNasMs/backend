@@ -373,7 +373,15 @@ func PackageHook(ctx context.Context, args []string) error {
 	if len(args) == 2 {
 		switch args[0] {
 		case "purge-check":
-			return s.checkPurge(args[1])
+			if err := s.checkPurge(args[1]); err != nil {
+				return err
+			}
+			ids, err := s.purgeModuleIDs()
+			if err != nil {
+				return err
+			}
+			_, err = fmt.Fprintln(os.Stdout, strings.Join(ids, " "))
+			return err
 		case "downgrade-bridge":
 			return s.addDowngradeBridge(ctx, args[1])
 		case "prepare-activation":

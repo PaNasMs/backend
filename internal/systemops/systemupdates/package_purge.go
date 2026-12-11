@@ -4,9 +4,13 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
+
+	"panasms.local/backend/internal/systemops/folders"
 )
 
 // dpkg can invoke postrm purge days after removing the installed binaries. All
@@ -53,6 +57,9 @@ func (s *service) checkRemovalTransactions() error {
 }
 
 func (s *service) checkPurge(version string) error {
+	if err := s.checkPurgeMounts(); err != nil {
+		return err
+	}
 	if err := s.checkRemovalTransactions(); err != nil {
 		return err
 	}
@@ -118,6 +125,38 @@ func (s *service) checkPurge(version string) error {
 	var receipt activationReceipt
 	if !item.Exists || item.Mode != 0600 || decodePackageMetadata(item.Data, &receipt) != nil || receipt.Schema != 1 || receipt.Version != version || !transactionID.MatchString(receipt.Nonce) || !validActivationSource(receipt.Source) {
 		return fmt.Errorf("recover invalid sharing activation before purge: %s", filepath.Base(activationFiles[0]))
+	}
+	return nil
+}
+
+// List only registered module payloads. Extra top-level entries and publisher
+// hold receipts stay in place, including after a partially completed purge.
+func (s *service) purgeModuleIDs() ([]string, error) {
+	registry, err := s.modules()
+	if err != nil {
+		return nil, err
+	}
+	ids := slices.Sorted(maps.Keys(registry))
+	for _, id := range ids {
+		if !moduleID.MatchString(id) {
+			return nil, reject("Invalid module identifier in registry")
+		}
+	}
+	return ids, nil
+}
+
+func (s *service) checkPurgeMounts() error {
+	rows, err := folders.ReadMounts()
+	if err != nil {
+		return err
+	}
+	for _, root := range []string{updateRoot, "/var/lib/panasms-agent/module-uploads", "/var/lib/panasms-modules"} {
+		path := s.path(root)
+		for _, row := range rows {
+			if row.Target == path || strings.HasPrefix(row.Target, path+"/") {
+				return fmt.Errorf("unmount %s before purge", row.Target)
+			}
+		}
 	}
 	return nil
 }

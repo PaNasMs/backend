@@ -2,6 +2,7 @@ import shutil
 import base64
 import json
 import os
+import shlex
 import sqlite3
 from pathlib import Path
 import subprocess
@@ -177,7 +178,9 @@ class PackagingTest(unittest.TestCase):
         script = (ROOT / "packaging/postrm").read_text()
         start = script.index(" # BEGIN embedded purge verifier")
         end = script.index(" # END embedded purge verifier", start)
-        return fixture.rebase(script[:start] + " " + verifier + "\n" + script[end:])
+        registry = fixture.root / "var/lib/panasms-modules/registry.json"
+        ids = " ".join(json.loads(registry.read_text())) if registry.is_file() else ""
+        return fixture.rebase(script[:start] + f" {verifier}\n module_ids={shlex.quote(ids)}\n" + script[end:])
 
     def test_purge_verifier_failure_precedes_cleanup(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -288,7 +291,9 @@ class PackagingTest(unittest.TestCase):
                  "signers": ["panasms-local", "panasms-ci"], "official": True}]))
             hold = modules / (".source-add-hold-orphan." + "ab" * 16)
             hold.write_text("H panasms source-add hold v1\n" + hold.name + "\n")
-            (modules / "registry.json").write_text("{}")
+            (modules / "registry.json").write_text('{"fixture": {}}')
+            extra = modules / "operator-note"
+            extra.write_text("keep")
             (modules / "fixture/manifest.json").write_text("{}")
             fixture = MaintenanceFixture(root)
             script = root / "postrm"
@@ -300,6 +305,7 @@ class PackagingTest(unittest.TestCase):
             self.assertEqual(hold.read_text(), "H panasms source-add hold v1\n" + hold.name + "\n")
             self.assertFalse((modules / "registry.json").exists())
             self.assertFalse((modules / "fixture").exists())
+            self.assertEqual(extra.read_text(), "keep")
             # Reinstall ships only the official keys; the orphan publisher stays untrusted.
             for name, raw in official.items():
                 (keys / name).write_bytes(raw)

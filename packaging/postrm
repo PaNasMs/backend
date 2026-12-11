@@ -15,19 +15,22 @@ base64 -d > "$hook_dir/helper.gz" <<'PACKAGE_HOOK'
 PACKAGE_HOOK
 gzip -dc "$hook_dir/helper.gz" > "$hook_dir/helper"
 chmod 0700 "$hook_dir/helper"
- "$hook_dir/helper" purge-check '@PANASMS_PACKAGE_VERSION@'
+ module_ids=$("$hook_dir/helper" purge-check '@PANASMS_PACKAGE_VERSION@')
  # END embedded purge verifier
  for file in /etc/panasms/panasms.env /etc/panasms/web.env /etc/panasms/tls.key /etc/panasms/tls.crt /etc/panasms/https.enabled /var/lib/panasms/state.db /var/lib/panasms/state.db-wal /var/lib/panasms/state.db-shm /var/lib/panasms/state.db.initialized /var/lib/panasms-agent/web-access.lock /var/lib/panasms-agent/sharing.lock /var/lib/panasms-agent/web-access.json /var/lib/panasms-agent/jobs.db /var/lib/panasms-agent/jobs.db-wal /var/lib/panasms-agent/jobs.db-shm /var/lib/panasms-agent/jobs.db.initialized; do
   rm -f -- "$file"
  done
  owner=$(id -u)
- for folder in /var/lib/panasms-updates /var/lib/panasms-agent/module-uploads; do
-  [ -d "$folder" ] && [ ! -L "$folder" ] && [ "$(stat -c %u "$folder")" = 0 ] || continue
-  rm -rf -- "$folder"
- done
+ updates=/var/lib/panasms-updates
+ if [ -d "$updates" ] && [ ! -L "$updates" ] && [ "$(stat -c %u "$updates")" = 0 ]; then
+  for name in worker downloads backups; do rm -rf -- "$updates/$name"; done
+  for name in lock state.json active-units.json backup.json catalog.json downloaded.json public.json history.json; do rm -f -- "$updates/$name"; done
+  rmdir "$updates" 2>/dev/null || true
+ fi
  modules=/var/lib/panasms-modules
  if [ -d "$modules" ] && [ ! -L "$modules" ] && [ "$(stat -c %u "$modules")" = "$owner" ]; then
-  find "$modules" -regextype posix-extended -mindepth 1 -maxdepth 1 ! \( -type f -regex '.*/\.source-add-hold-[a-zA-Z0-9_-]{1,64}\.[0-9a-f]{32}' \) -exec rm -rf -- {} +
+  for id in $module_ids; do rm -rf -- "$modules/$id"; done
+  rm -f -- "$modules/.lock" "$modules/catalog.json" "$modules/registry.json"
   rmdir "$modules" 2>/dev/null || true
  fi
  clean_matching() {
@@ -37,6 +40,8 @@ chmod 0700 "$hook_dir/helper"
   find "$dir" -regextype posix-extended -mindepth 1 -maxdepth 1 -type f "$@" -delete
  }
  clean_matching /var/lib/panasms-installer -uid 0 -regex '.*/(sharing-compat-v1\.json|sharing-native-v1\.json|generated-files|hardware\.json|smb\.conf\.before-sharing)'
+ clean_matching /var/lib/panasms-agent/module-uploads -uid 0 -regex '.*/[^/]+-[0-9a-f]{32}\.zip'
+ rmdir /var/lib/panasms-agent/module-uploads 2>/dev/null || true
  clean_matching /etc/systemd/system -regex '.*/panasms-module-[a-z][a-z0-9-]{1,39}\.service'
  clean_matching /run/panasms-filesystems -uid 0 -regex '.*/[a-zA-Z0-9_-]+\.(json|lock|tmp)'
  clean_matching /usr/lib/panasms/management/__pycache__ -uid 0 -name '*.pyc'

@@ -114,6 +114,7 @@ func TestCatalogPlanBindsOSPackages(t *testing.T) {
 	entry := Manifest{"channel": "stable", "manifest": b.manifests["example"], "sha256": hex.EncodeToString(sum[:]), "size": len(raw), "url": url}
 	signCatalogFixture(t, f, priv, []Manifest{{"id": "example", "releases": []Manifest{entry}}})
 	missing := false
+	simulation := "Inst libdemo (2.0 local)"
 	s.compare = func(context.Context, string, string, string) (bool, error) { return true, nil }
 	s.run = func(_ context.Context, argv []string, _ systemops.CommandOptions) ([]byte, error) {
 		switch argv[0] {
@@ -125,7 +126,7 @@ func TestCatalogPlanBindsOSPackages(t *testing.T) {
 		case "apt-cache":
 			return []byte("Candidate: 2.0"), nil
 		case "apt-get":
-			return []byte("Inst libdemo (2.0 local)"), nil
+			return []byte(simulation), nil
 		}
 		t.Fatalf("unexpected command %v", argv)
 		return nil, nil
@@ -152,6 +153,15 @@ func TestCatalogPlanBindsOSPackages(t *testing.T) {
 	if p1.fingerprint == p2.fingerprint || !strings.Contains(string(p2.result), "OS packages") {
 		t.Fatal("OS package change absent from catalog preview and fingerprint")
 	}
+	simulation += "\nInst transitive (3.0 local)"
+	p3, e := s.catalogPlan(ctx, params)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if !slices.Equal(p2.packages, p3.packages) || p2.fingerprint == p3.fingerprint {
+		t.Fatal("simulation-only change absent from catalog fingerprint")
+	}
+
 }
 
 func TestWithdrawalIdentityChanges(t *testing.T) {
@@ -248,8 +258,11 @@ func TestRecoveryNeverCreatesPublisherTrust(t *testing.T) {
 						if err == nil {
 							t.Fatal("legacy snapshot changed sources")
 						}
-					} else if err != nil {
-						t.Fatal(err)
+					} else {
+						if err != nil {
+							t.Fatal(err)
+						}
+						assertAbsent(t, filepath.Join(dir.Name(), sourceIntent))
 					}
 					assertAbsent(t, filepath.Join(s.keys, "catalog.pem"))
 					after, err := os.ReadFile(filepath.Join(dir.Name(), sourceFile))
@@ -480,5 +493,76 @@ func TestWithdrawalPreservesNumericIdentityThroughJournal(t *testing.T) {
 	}
 	if got := sourceIDs(t, s); len(got) != 0 {
 		t.Fatalf("unchanged source was not withdrawn: %v", got)
+	}
+}
+
+func TestFailedAdditionDoesNotEnrollKey(t *testing.T) {
+	for _, collision := range []string{"id", "url"} {
+		t.Run(collision, func(t *testing.T) {
+			s, f, priv := catalogFixture(t)
+			signCatalogFixture(t, f, priv, []any{})
+			dir, err := s.configDir()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer dir.Close()
+			p := map[string]any{"url": fixtureBase}
+			plan, err := s.prepare(context.Background(), "module.source-add", p, "alice")
+			if err != nil {
+				t.Fatal(err)
+			}
+			p["keyFingerprint"] = text(plan.source.Add, "fingerprint")
+			row := Manifest{"id": "independent", "url": "https://independent.example/", "signers": []any{"independent"}}
+			row[collision] = plan.source.Add[collision]
+			original := syncDir
+			t.Cleanup(func() { syncDir = original })
+			changed := false
+			syncDir = func(d *os.File) error {
+				if !changed {
+					if _, e := os.Stat(filepath.Join(dir.Name(), sourceIntent)); e == nil {
+						changed = true
+						if e = os.WriteFile(filepath.Join(dir.Name(), sourceFile), mustJSON(t, []Manifest{row}), 0600); e != nil {
+							t.Fatal(e)
+						}
+					}
+				}
+				return original(d)
+			}
+			_, err = s.execute(context.Background(), "module.source-add", p, "alice", plan.fingerprint, nil, func() error { return nil })
+			if !changed || err == nil {
+				t.Fatalf("collision accepted: %v", err)
+			}
+			assertAbsent(t, filepath.Join(s.keys, "catalog.pem"))
+			assertAbsent(t, filepath.Join(dir.Name(), sourceIntent))
+			rows, err := s.sources()
+			if err != nil || !bytes.Equal(mustJSON(t, rows), mustJSON(t, []Manifest{row})) {
+				t.Fatalf("independent source changed: %v %v", rows, err)
+			}
+		})
+	}
+}
+
+func TestWithdrawalPreservesConflictingDuplicateRows(t *testing.T) {
+	s, dir := withdrawalPending(t)
+	rows, err := s.sources()
+	if err != nil {
+		t.Fatal(err)
+	}
+	replacement := maps.Clone(rows[1])
+	replacement["url"] = "https://replacement.example/"
+	rows = append(rows, replacement)
+	before := mustJSON(t, rows)
+	if err = atomicAt(dir, sourceFile, before, 0600, s.owner); err != nil {
+		t.Fatal(err)
+	}
+	if err = s.recoverStartup(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	after, err := os.ReadFile(filepath.Join(dir.Name(), sourceFile))
+	if err != nil || !bytes.Equal(before, after) {
+		t.Fatalf("partial withdrawal: %s %v", after, err)
+	}
+	if _, err = os.Stat(filepath.Join(s.keys, "catalog.pem")); err != nil {
+		t.Fatal(err)
 	}
 }

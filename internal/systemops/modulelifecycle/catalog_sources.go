@@ -298,13 +298,13 @@ func (s lifecycle) prepareSource(ctx context.Context, action string, p map[strin
 }
 
 // Replay a durable, already-authorized decision. The module lock serializes
-// writers. Require the admitted key before adding a source; retire a key only
+// writers. Enroll a new key only after publishing its source; retire a key only
 // after removing its source.
 // The change is merged into the current configuration, so sources and keys
 // updated independently since the intent was written survive the replay.
 // Every step syncs its directory even when the content is already in place:
 // an earlier attempt may have stopped after a rename but before its sync.
-func (s lifecycle) finishSource(dir *os.File, c sourceChange) error {
+func (s lifecycle) finishSource(dir *os.File, c sourceChange, enroll bool) error {
 	if c.Sources == nil {
 		return reject("Invalid repository transaction")
 	}
@@ -352,7 +352,7 @@ func (s lifecycle) finishSource(dir *os.File, c sourceChange) error {
 		}
 		_, want, _ := sourcePublic(c.Key)
 		_, have, _ := sourcePublic(previous)
-		if want != have && changed {
+		if want != have && changed && !(enroll && !c.KeyPresent && errors.Is(err, os.ErrNotExist)) {
 			log.Printf("Repository addition was not completed because publisher %s trust changed; add the repository again to approve it", c.Publisher)
 			merged, changed = current, false
 		}
@@ -374,6 +374,23 @@ func (s lifecycle) finishSource(dir *os.File, c sourceChange) error {
 		}
 	} else if err = syncDir(dir); err != nil {
 		return err
+	}
+	if enroll && !c.KeyPresent && len(c.Key) > 0 && c.Add != nil {
+		rows, err := s.sourcesAt(dir)
+		if err != nil {
+			return err
+		}
+		if slices.ContainsFunc(rows, func(m Manifest) bool { return reflect.DeepEqual(m, c.Add) }) {
+			keys, err := trustedDirectory(s.keys, s.owner)
+			if err != nil {
+				return err
+			}
+			_, err = s.placeKey(keys, c.Publisher, c.Key)
+			keys.Close()
+			if err != nil {
+				return err
+			}
+		}
 	}
 	if len(removals) > 0 {
 		keys, err := trustedDirectory(s.keys, s.owner)
@@ -465,6 +482,11 @@ func mergeSources(current []Manifest, c sourceChange) (merged []Manifest, change
 		}
 		return append(slices.Clone(current), c.Add), true, nil
 	case c.Withdraw != "":
+		for _, m := range current {
+			if text(m, "id") == c.Withdraw && c.WithdrawSource != nil && !reflect.DeepEqual(m, c.WithdrawSource) {
+				return current, false, nil
+			}
+		}
 		merged = []Manifest{}
 		for _, m := range current {
 			if text(m, "id") == c.Withdraw && c.WithdrawSource == nil {

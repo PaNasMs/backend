@@ -329,7 +329,7 @@ func (s lifecycle) execute(ctx context.Context, action string, p map[string]any,
 			}
 			defer dir.Close()
 			mutated = true
-			if e = s.finishSource(dir, *plan.source); e != nil {
+			if e = s.finishSource(dir, *plan.source, false); e != nil {
 				return nil, e
 			}
 			return json.Marshal(Manifest{"message": "Module transaction recovered"})
@@ -401,20 +401,7 @@ func (s lifecycle) execute(ctx context.Context, action string, p map[string]any,
 		if e = atomicAt(dir, sourceIntent, raw, 0600, s.owner); e != nil {
 			return nil, e
 		}
-		// Enrollment belongs only to this live, freshly confirmed operation.
-		// Recovery can preserve existing trust, but cannot recreate a missing key.
-		if len(c.Key) > 0 && !c.KeyPresent {
-			keys, e := trustedDirectory(s.keys, s.owner)
-			if e != nil {
-				return nil, e
-			}
-			_, e = s.placeKey(keys, c.Publisher, c.Key)
-			keys.Close()
-			if e != nil {
-				return nil, e
-			}
-		}
-		if e = s.finishSource(dir, *c); e != nil {
+		if e = s.finishSource(dir, *c, true); e != nil {
 			return nil, e
 		}
 		rows, e := s.sourcesAt(dir)

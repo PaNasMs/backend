@@ -48,6 +48,7 @@ func fixture(t *testing.T) *service {
 			t.Fatal(e)
 		}
 	}
+	put(t, s, ownerPath, []byte(runtimeVersion+"\n"))
 	return s
 }
 func put(t *testing.T, s *service, path string, b []byte) {
@@ -580,5 +581,35 @@ func TestRealGPGVerification(t *testing.T) {
 	raw = append(raw, ' ')
 	if _, e := s.check(context.Background()); e == nil {
 		t.Fatal("modified signed feed accepted")
+	}
+}
+
+func TestUnconfiguredNativeUpdaterCannotCreateLegacyOwnedWork(t *testing.T) {
+	s := fixture(t)
+	if e := os.Remove(s.path(ownerPath)); e != nil {
+		t.Fatal(e)
+	}
+	if e := s.queue(context.Background(), "system.update.check", ""); e == nil {
+		t.Fatal("native transaction queued without persistent owner marker")
+	}
+	if _, e := os.Stat(s.path(updateRoot + "/state.json")); !os.IsNotExist(e) {
+		t.Fatal("unconfigured updater wrote transaction")
+	}
+}
+
+func TestLegacyPlanFingerprintsRemainCompatible(t *testing.T) {
+	s := fixture(t)
+	for _, test := range []struct {
+		action      string
+		params      map[string]any
+		fingerprint string
+	}{{"system.update.settings", map[string]any{"channel": "testing", "mode": "download", "hour": json.Number("4")}, "eef1ec03f16751bf56077905f4a5fa6eb13c4b7b0a2ebad7cae227442667290a"}, {"system.update.check", map[string]any{}, "2cd30d01e2aa488072c592b864a098cba2a109802165632ecb2d0b0a26cd842f"}} {
+		plan, e := s.plan(context.Background(), test.action, test.params)
+		if e != nil {
+			t.Fatal(e)
+		}
+		if plan.Fingerprint != test.fingerprint {
+			t.Fatalf("%s fingerprint changed: %s", test.action, plan.Fingerprint)
+		}
 	}
 }

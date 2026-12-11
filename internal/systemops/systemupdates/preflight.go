@@ -152,11 +152,14 @@ func (s *service) openDB(path string) (*sql.DB, error) {
 }
 
 func (s *service) preflight(ctx context.Context, version string, worker bool) error {
+	return s.preflightPolicy(ctx, version, worker, false)
+}
+func (s *service) preflightPolicy(ctx context.Context, version string, worker, recovering bool) error {
 	b, e := s.run(ctx, []string{"dpkg", "--audit"}, commandOptions{})
 	if e != nil {
 		return e
 	}
-	if strings.TrimSpace(string(b)) != "" {
+	if strings.TrimSpace(string(b)) != "" && !recovering {
 		return reject("Repair the interrupted Debian package operation before updating PaNasMs")
 	}
 	var fs unix.Statfs_t

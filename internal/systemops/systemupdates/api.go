@@ -252,6 +252,18 @@ func (s *service) execute(ctx context.Context, a string, p map[string]any, expec
 	return json.RawMessage(`{"message":"System update operation scheduled"}`), nil
 }
 func (s *service) queue(ctx context.Context, a, version string) error {
+	marker, e := s.readFile(s.path(ownerPath), 128)
+	if e != nil {
+		return e
+	}
+	if string(marker) != runtimeVersion+"\n" {
+		return reject("Finish configuring the native updater before scheduling updates")
+	}
+
+	var previous state
+	if e := s.read("state.json", &previous); e != nil {
+		return e
+	}
 	id, e := nonce()
 	if e != nil {
 		return e
@@ -271,10 +283,12 @@ func (s *service) queue(ctx context.Context, a, version string) error {
 	if e != nil {
 		return e
 	}
-	if e = s.save("active-units.json", []string{}); e != nil {
-		return e
+	if a != "system.update.rollback" || previous.Phase != "recovery-required" {
+		if e = s.save("active-units.json", []string{}); e != nil {
+			return e
+		}
 	}
-	v := state{ID: id, Operation: strings.TrimPrefix(a, "system.update."), Phase: "queued", StartedAt: s.timestamp(), Version: version, Runtime: runtimeVersion, Worker: worker}
+	v := state{ID: id, Operation: strings.TrimPrefix(a, "system.update."), Phase: "queued", StartedAt: s.timestamp(), Version: version, Runtime: runtimeVersion, Worker: worker, Retry: a == "system.update.rollback" && previous.Phase == "recovery-required"}
 	if v.Operation != "rollback" {
 		q, e := s.query(ctx)
 		if e != nil {
@@ -342,6 +356,7 @@ func (s *service) finish(ctx context.Context, phase string, cause error) error {
 	}
 	v.Phase = phase
 	v.FinishedAt = s.timestamp()
+	v.Approved = nil
 	v.Error = ""
 	if cause != nil {
 		v.Error = cause.Error()

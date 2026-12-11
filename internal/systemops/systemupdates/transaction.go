@@ -54,7 +54,7 @@ func (s *service) work(ctx context.Context) error {
 			if e := s.read("backup.json", &b); e != nil {
 				return e
 			}
-			if e := s.preflight(ctx, b.Version, true); e != nil {
+			if e := s.preflightPolicy(ctx, b.Version, true, v.Retry); e != nil {
 				return e
 			}
 			if e := s.trustKept(b.Folder); e != nil {
@@ -64,6 +64,17 @@ func (s *service) work(ctx context.Context) error {
 			units, e = s.services(ctx)
 			if e != nil {
 				return e
+			}
+			if v.Retry {
+				var retained []string
+				if e = s.read("active-units.json", &retained); e != nil {
+					return e
+				}
+				for _, unit := range retained {
+					if !slices.Contains(units, unit) {
+						units = append(units, unit)
+					}
+				}
 			}
 			if e = s.save("active-units.json", units); e != nil {
 				return e
@@ -80,7 +91,7 @@ func (s *service) work(ctx context.Context) error {
 			if e = s.moduleIdle(ctx, false); e != nil {
 				return e
 			}
-			if e = s.preflight(ctx, b.Version, true); e != nil {
+			if e = s.preflightPolicy(ctx, b.Version, true, v.Retry); e != nil {
 				return e
 			}
 			if e = s.trustKept(b.Folder); e != nil {

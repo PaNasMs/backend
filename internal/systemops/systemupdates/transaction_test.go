@@ -252,3 +252,45 @@ func TestSharingLockKeepsLegacyInodeAndModes(t *testing.T) {
 		t.Fatal("legacy lock replaced", e)
 	}
 }
+
+func TestRollbackRetryRetainsServiceResumeState(t *testing.T) {
+	s := fixture(t)
+	put(t, s, binaryPath, []byte("worker"))
+	save(t, s, "state.json", state{Phase: "recovery-required"})
+	save(t, s, "active-units.json", []string{"panasms-core.service", "panasms-agent.service"})
+	base := s.run
+	s.run = func(ctx context.Context, args []string, o commandOptions) ([]byte, error) {
+		if args[0] == "systemctl" {
+			return nil, nil
+		}
+		return base(ctx, args, o)
+	}
+	if e := s.queue(context.Background(), "system.update.rollback", "0.2.39"); e != nil {
+		t.Fatal(e)
+	}
+	v := readState(t, s)
+	if !v.Retry {
+		t.Fatal("retry intent lost")
+	}
+	var units []string
+	if e := s.read("active-units.json", &units); e != nil {
+		t.Fatal(e)
+	}
+	if len(units) != 2 {
+		t.Fatal("service resume state discarded")
+	}
+	put(t, s, "/etc/os-release", []byte("ID=debian\nVERSION_ID=13\n"))
+	original := s.run
+	s.run = func(ctx context.Context, args []string, o commandOptions) ([]byte, error) {
+		if args[0] == "dpkg" && args[1] == "--audit" {
+			return []byte("package is half-configured"), nil
+		}
+		return original(ctx, args, o)
+	}
+	if e := s.preflightPolicy(context.Background(), "0.2.39", true, false); e == nil {
+		t.Fatal("new update accepted incomplete dpkg state")
+	}
+	if e := s.preflightPolicy(context.Background(), "0.2.39", true, true); e != nil {
+		t.Fatal("explicit rollback retry rejected interrupted dpkg", e)
+	}
+}

@@ -46,6 +46,7 @@ type state struct {
 	Runtime    string          `json:"runtime,omitempty"`
 	Worker     string          `json:"worker,omitempty"`
 	Approved   json.RawMessage `json:"approved,omitempty"`
+	Retry      bool            `json:"retry,omitempty"`
 }
 type packageEntry struct {
 	Name   string `json:"name"`

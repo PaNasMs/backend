@@ -353,3 +353,47 @@ func TestLUKSBackupUsesAuthorizedNumericOwner(t *testing.T) {
 		t.Fatalf("accepted an actor whose primary group changed: %v", err)
 	}
 }
+
+func TestSystemRollbackCanReachRecoveryPlanWithoutBypassingAuthorization(t *testing.T) {
+	for _, revoked := range []bool{false, true} {
+		t.Run(strconv.FormatBool(revoked), func(t *testing.T) {
+			d, _ := setup()
+			d.Changing = func() (bool, error) { return true, nil }
+			checks := 0
+			original := d.Authorize
+			d.Authorize = func(user string) (auth.Identity, error) {
+				checks++
+				id, e := original(user)
+				if revoked && checks == 3 {
+					id.Epoch = "revoked"
+				}
+				return id, e
+			}
+			d.Execute = func(ctx context.Context, _ string, _ map[string]any, _ *systemops.Reporter) (json.RawMessage, error) {
+				authorize := ctx.Value(moduleAuthorizationKey{}).(func() error)
+				if e := authorize(); e != nil {
+					return nil, e
+				}
+				return json.RawMessage(`{}`), nil
+			}
+			req := request()
+			req.Action = "system.update.rollback"
+			_, e := d.Handle(systemops.ModeExecute, "admin", req, reporter())
+			if (e != nil) != revoked || checks != 3 {
+				t.Fatalf("checks=%d revoked=%v err=%v", checks, revoked, e)
+			}
+		})
+	}
+}
+func TestSystemUpdateQueryAndRecoveryRemainAdminOnly(t *testing.T) {
+	for _, mode := range []systemops.Mode{systemops.ModeQuery, systemops.ModePlan, systemops.ModeExecute, systemops.ModeRecover} {
+		d, _ := setup()
+		d.Authorize = func(string) (auth.Identity, error) { return auth.Identity{Role: "user"}, nil }
+		req := request()
+		req.View = "system-updates"
+		req.Action = "system.update.rollback"
+		if _, e := d.Handle(mode, "member", req, reporter()); e == nil {
+			t.Fatalf("member permitted in %s", mode)
+		}
+	}
+}

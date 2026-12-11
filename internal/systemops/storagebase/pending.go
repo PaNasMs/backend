@@ -30,7 +30,7 @@ type TransactionEnvelope struct {
 // Call under DomainLock after fresh identity capture. The owning domain must
 // inspect its own pending journal before any retry; this scan never clears one.
 func CheckPendingRoots(domain, target string, identity storagequery.StorageIdentity) error {
-	if (domain != "partitionfs" && domain != "localmounts" && domain != "raid" && domain != "luks" && domain != "snapshots") || identity.BootID == "" || len(identity.Devices) == 0 {
+	if !storageDomain(domain) || identity.BootID == "" || len(identity.Devices) == 0 {
 		return reject("Storage transaction identity is invalid")
 	}
 	roots := append([]PendingRoot{{RAIDLifecycleRoot, "raid"}}, TransactionRoots...)
@@ -115,4 +115,12 @@ func checkPendingRoots(roots []PendingRoot, owner int, domain, target string, id
 		}
 	}
 	return nil
+}
+
+func storageDomain(domain string) bool {
+	switch domain {
+	case "partitionfs", "localmounts", "raid", "luks", "snapshots", "smart", "filesystem-health":
+		return true
+	}
+	return false
 }

@@ -7,6 +7,8 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
+	"slices"
 	"time"
 
 	"golang.org/x/sys/unix"
@@ -399,8 +401,39 @@ func (s lifecycle) execute(ctx context.Context, action string, p map[string]any,
 		if e = atomicAt(dir, sourceIntent, raw, 0600, s.owner); e != nil {
 			return nil, e
 		}
+		// Enrollment belongs only to this live, freshly confirmed operation.
+		// Recovery can preserve existing trust, but cannot recreate a missing key.
+		if len(c.Key) > 0 && !c.KeyPresent {
+			keys, e := trustedDirectory(s.keys, s.owner)
+			if e != nil {
+				return nil, e
+			}
+			_, e = s.placeKey(keys, c.Publisher, c.Key)
+			keys.Close()
+			if e != nil {
+				return nil, e
+			}
+		}
 		if e = s.finishSource(dir, *c); e != nil {
 			return nil, e
+		}
+		rows, e := s.sourcesAt(dir)
+		if e != nil {
+			return nil, e
+		}
+		if c.Add != nil {
+			if !slices.ContainsFunc(rows, func(m Manifest) bool { return reflect.DeepEqual(m, c.Add) }) {
+				return nil, reject("State has changed. Review a new operation plan.")
+			}
+			if len(c.Key) > 0 {
+				key, e := readPublicKey(s.keys, c.Publisher, s.owner)
+				expected, _, _ := sourcePublic(c.Key)
+				if e != nil || !bytes.Equal(key, expected) {
+					return nil, reject("Module publisher trust changed. Review a new operation plan.")
+				}
+			}
+		} else if slices.ContainsFunc(rows, func(m Manifest) bool { return text(m, "id") == c.Withdraw }) {
+			return nil, reject("State has changed. Review a new operation plan.")
 		}
 		message := "Module repository added"
 		if action == "module.source-remove" {

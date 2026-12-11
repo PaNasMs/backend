@@ -250,15 +250,28 @@ func (s lifecycle) catalogPlan(ctx context.Context, p map[string]any) (*prepared
 	if err != nil {
 		return nil, err
 	}
+	manifests := []Manifest{}
 	for _, id := range order {
+		manifest := available[id]
+		if manifest == nil {
+			manifest = installed[id]
+		}
+		manifests = append(manifests, manifest)
 		if err = requireIdle(ctx, installed[id], s.health, s.run); err != nil {
 			return nil, err
 		}
 	}
-	fp, err := planFingerprint("module.catalog-install", p, []any{chosen, installed})
+	packages, changes, err := packagePlan(ctx, manifests, s.run, s.compare)
+	if err != nil {
+		return nil, err
+	}
+	for _, change := range changes {
+		details = append(details, "OS packages: "+change)
+	}
+	fp, err := planFingerprint("module.catalog-install", p, []any{chosen, installed, packages, changes})
 	if err != nil {
 		return nil, err
 	}
 	body, err := json.Marshal(Manifest{"target": target, "confirmation": target, "details": details, "fingerprint": fp})
-	return &prepared{target: target, installed: installed, entries: chosen, fingerprint: fp, result: body}, err
+	return &prepared{target: target, installed: installed, entries: chosen, packages: packages, packageChanges: changes, fingerprint: fp, result: body}, err
 }

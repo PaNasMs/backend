@@ -280,8 +280,7 @@ func retainIntent(t *testing.T, s lifecycle, dir *os.File, intent []byte, last b
 	}
 }
 
-// addPending records the authorized addition of demo-repo as a crash before
-// any config or key change would leave it.
+// addPending records a crash after key publication, before the source save.
 func addPending(t *testing.T) (lifecycle, *os.File, *sourceChange) {
 	t.Helper()
 	s, f, key := catalogFixture(t)
@@ -300,6 +299,9 @@ func addPending(t *testing.T) (lifecycle, *os.File, *sourceChange) {
 		t.Fatal(e)
 	}
 	if e = atomicAt(dir, sourceIntent, mustJSON(t, plan.source), 0600, s.owner); e != nil {
+		t.Fatal(e)
+	}
+	if e = os.WriteFile(filepath.Join(s.keys, "catalog.pem"), plan.source.Key, 0644); e != nil {
 		t.Fatal(e)
 	}
 	return s, dir, plan.source

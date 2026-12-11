@@ -28,21 +28,22 @@ type lifecycle struct {
 }
 
 type prepared struct {
-	entries     Registry
-	source      *sourceChange
-	installed   Registry
-	target      string
-	order       []string
-	available   Registry
-	packages    []string
-	archive     *os.File
-	bundle      *bundle
-	uploadName  string
-	fingerprint string
-	result      json.RawMessage
-	units       map[string]fileSnapshot
-	payloads    map[string]payloadState
-	signingKeys map[string]ed25519.PublicKey
+	entries        Registry
+	source         *sourceChange
+	installed      Registry
+	target         string
+	order          []string
+	available      Registry
+	packages       []string
+	packageChanges []string
+	archive        *os.File
+	bundle         *bundle
+	uploadName     string
+	fingerprint    string
+	result         json.RawMessage
+	units          map[string]fileSnapshot
+	payloads       map[string]payloadState
+	signingKeys    map[string]ed25519.PublicKey
 }
 
 func IsAction(action string) bool {
@@ -248,6 +249,7 @@ func (s lifecycle) prepare(ctx context.Context, action string, p map[string]any,
 		}
 		var changes []string
 		plan.packages, changes, err = packagePlan(ctx, manifests, s.run, s.compare)
+		plan.packageChanges = changes
 		if err != nil {
 			return nil, err
 		}

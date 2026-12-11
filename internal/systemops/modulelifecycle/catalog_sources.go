@@ -15,6 +15,7 @@ import (
 	"os"
 	"panasms.local/backend/internal/systemops"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 
@@ -165,6 +166,8 @@ type sourceChange struct {
 	RemovePEMHashes  map[string]string `json:",omitempty"` // Absent on legacy intents.
 	Add              Manifest          `json:",omitempty"`
 	Withdraw         string            `json:",omitempty"`
+	WithdrawSource   Manifest          `json:",omitempty"`
+	KeyPresent       bool              `json:",omitempty"`
 }
 
 // syncDir makes directory entries durable. Tests replace it to fail a sync.
@@ -215,6 +218,16 @@ func (s lifecycle) prepareSource(ctx context.Context, action string, p map[strin
 			p["keyFingerprint"] = fp
 			details = append(details, "SHA256: "+fp, "Trust this publisher to provide executable NAS modules")
 			change.Publisher, change.Key = ids[0], raw
+			keys, e := trustedDirectory(s.keys, s.owner)
+			if e != nil {
+				return nil, e
+			}
+			hash, e := s.pemHash(keys, change.Publisher)
+			keys.Close()
+			if e != nil {
+				return nil, e
+			}
+			change.KeyPresent = hash != ""
 		}
 		change.Sources = append(slices.Clone(existing), source)
 		change.Add = source
@@ -230,6 +243,7 @@ func (s lifecycle) prepareSource(ctx context.Context, action string, p map[strin
 			return nil, reject("Module repository not found")
 		}
 		change.Withdraw = text(source, "id")
+		change.WithdrawSource = source
 		ids, _ := sourceSigners(source)
 		used := map[string]bool{}
 		for _, m := range change.Sources {
@@ -265,7 +279,7 @@ func (s lifecycle) prepareSource(ctx context.Context, action string, p map[strin
 			}
 		}
 	}
-	identity := []any{existing, source}
+	identity := []any{existing, source, change.KeyPresent}
 	if change.RemovePEMHashes != nil {
 		identity = append(identity, change.RemovePEMHashes)
 	}
@@ -284,7 +298,8 @@ func (s lifecycle) prepareSource(ctx context.Context, action string, p map[strin
 }
 
 // Replay a durable, already-authorized decision. The module lock serializes
-// writers. Add the key before the source; remove a key only after its source.
+// writers. Require the admitted key before adding a source; retire a key only
+// after removing its source.
 // The change is merged into the current configuration, so sources and keys
 // updated independently since the intent was written survive the replay.
 // Every step syncs its directory even when the content is already in place:
@@ -317,13 +332,12 @@ func (s lifecycle) finishSource(dir *os.File, c sourceChange) error {
 	if err != nil {
 		return err
 	}
-	// The key is needed when this change adds its source now or added it in
-	// an earlier attempt. An independent row for the same ID or URL keeps the
-	// keys it already has.
-	needKey := c.Add == nil || changed || slices.ContainsFunc(current, func(m Manifest) bool {
-		return text(m, "id") == text(c.Add, "id") && text(m, "url") == text(c.Add, "url")
-	})
-	if len(c.Key) > 0 && needKey {
+	// Recovery never grants trust. A missing PEM may have been withdrawn after
+	// publication, even if the source row or an older intent survived a crash.
+	if c.Withdraw != "" && slices.ContainsFunc(merged, func(m Manifest) bool { return text(m, "id") == c.Withdraw }) {
+		removals = nil
+	}
+	if len(c.Key) > 0 {
 		if _, _, err := sourcePublic(c.Key); err != nil {
 			return err
 		}
@@ -332,14 +346,18 @@ func (s lifecycle) finishSource(dir *os.File, c sourceChange) error {
 			return err
 		}
 		defer keys.Close()
-		placed, err := s.placeKey(keys, c.Publisher, c.Key)
-		if err != nil {
+		previous, err := readOwnedAt(keys, c.Publisher+".pem", s.owner, 8192)
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
 		}
-		if !placed && c.Add != nil && changed {
-			// An independent update gave this publisher another key. Keep
-			// it and leave the source out: it was reviewed with this key.
+		_, want, _ := sourcePublic(c.Key)
+		_, have, _ := sourcePublic(previous)
+		if want != have && changed {
+			log.Printf("Repository addition was not completed because publisher %s trust changed; add the repository again to approve it", c.Publisher)
 			merged, changed = current, false
+		}
+		if err = syncDir(keys); err != nil {
+			return err
 		}
 	}
 	if changed {
@@ -449,7 +467,10 @@ func mergeSources(current []Manifest, c sourceChange) (merged []Manifest, change
 	case c.Withdraw != "":
 		merged = []Manifest{}
 		for _, m := range current {
-			if text(m, "id") == c.Withdraw {
+			if text(m, "id") == c.Withdraw && c.WithdrawSource == nil {
+				return nil, false, reject("State has changed. Review a new operation plan.")
+			}
+			if text(m, "id") == c.Withdraw && reflect.DeepEqual(m, c.WithdrawSource) {
 				changed = true
 			} else {
 				merged = append(merged, m)
@@ -457,7 +478,11 @@ func mergeSources(current []Manifest, c sourceChange) (merged []Manifest, change
 		}
 		return merged, changed, nil
 	}
-	return c.Sources, true, nil
+	// Snapshot-only legacy intents cannot identify independent edits.
+	if !reflect.DeepEqual(current, c.Sources) {
+		return nil, false, reject("State has changed. Review a new operation plan.")
+	}
+	return current, false, nil
 }
 
 // placeKey installs the authorized key unless one is present. It reports
@@ -466,7 +491,17 @@ func mergeSources(current []Manifest, c sourceChange) (merged []Manifest, change
 func (s lifecycle) placeKey(keys *os.File, publisher string, key []byte) (bool, error) {
 	previous, err := readOwnedAt(keys, publisher+".pem", s.owner, 8192)
 	if errors.Is(err, os.ErrNotExist) {
-		return true, atomicAt(keys, publisher+".pem", key, 0644, s.owner)
+		err = writeOwnedAt(keys, publisher+".pem", key, 0644, s.owner, uint32(os.Getegid()), func(draft string, _ uint64) error {
+			fd := int(keys.Fd())
+			if e := unix.Renameat2(fd, draft, fd, publisher+".pem", unix.RENAME_NOREPLACE); e != nil {
+				return e
+			}
+			return syncDir(keys)
+		})
+		if errors.Is(err, unix.EEXIST) {
+			return false, nil
+		}
+		return err == nil, err
 	}
 	if err != nil {
 		return false, err
@@ -499,7 +534,7 @@ func (s lifecycle) pendingSource() (*sourceChange, error) {
 		return nil, err
 	}
 	var c sourceChange
-	if err = json.Unmarshal(raw, &c); err != nil {
+	if err = systemops.Decode(raw, &c); err != nil {
 		return nil, err
 	}
 	return &c, nil

@@ -51,9 +51,9 @@ func TestMigratedAndLegacyDomainsDispatchExactlyOnce(t *testing.T) {
 			t.Fatal("migrated route missing", action)
 		}
 	}
-	for _, action := range []string{"system.update.install"} {
-		if actionModules[action] != legacy {
-			t.Fatal("unmigrated route activated", action)
+	for _, action := range []string{"system.update.check", "system.update.download", "system.update.install", "system.update.rollback", "system.update.settings"} {
+		if actionModules[action] != goNative {
+			t.Fatal("migrated route missing", action)
 		}
 	}
 }

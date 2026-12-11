@@ -408,7 +408,7 @@ agent, panel and sharing services stopped. After resolving the reported I/O fail
 conflicting external edits, an administrator can retry without the panel:
 
 ```sh
-sudo python3 /var/lib/panasms-updates/worker/system_updates.py retry-rollback
+sudo /var/lib/panasms-updates/worker/runner retry-rollback
 ```
 
 This root-only command uses the retained update worker, the existing transaction, paired archive
@@ -503,7 +503,7 @@ managed account records differ from the backup (including enabled state, UID, sy
 or password revision), rollback stops before restoring policy and preserves the current files.
 This requires administrator-assisted account recovery; Shared folders → Restore does not reconcile
 credentials. After recovery, retry the retained updater with
-`sudo python3 /var/lib/panasms-updates/worker/system_updates.py retry-rollback`.
+`sudo /var/lib/panasms-updates/worker/runner retry-rollback`.
 
 Package conversion changes only recognized native preexec hooks and never starts an inactive SMB/NFS
 server. Arbitrary manual downgrades to older packages without the preparation contract are not a

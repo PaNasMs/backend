@@ -25,6 +25,7 @@ import (
 	"panasms.local/backend/internal/systemops/host"
 	"panasms.local/backend/internal/systemops/hostname"
 	"panasms.local/backend/internal/systemops/smart"
+	"panasms.local/backend/internal/systemops/systemupdates"
 	"panasms.local/backend/internal/systemops/webaccess"
 )
 
@@ -93,7 +94,7 @@ func (d Dispatcher) Handle(mode systemops.Mode, user string, req *systemops.Requ
 	if err != nil {
 		return nil, err
 	}
-	if active {
+	if active && req.Action != "system.update.rollback" {
 		return nil, deny("A system update is in progress; wait for the panel to reconnect")
 	}
 	if mode == systemops.ModeExecute {
@@ -138,7 +139,7 @@ func (d Dispatcher) Handle(mode systemops.Mode, user string, req *systemops.Requ
 	if err != nil {
 		return nil, err
 	}
-	if active {
+	if active && req.Action != "system.update.rollback" {
 		return nil, deny("A system update is in progress; wait for the panel to reconnect")
 	}
 	r.Cancellable(false)
@@ -161,7 +162,7 @@ func (d Dispatcher) Handle(mode systemops.Mode, user string, req *systemops.Requ
 		if err != nil {
 			return err
 		}
-		if active {
+		if active && req.Action != "system.update.rollback" {
 			return deny("A system update is in progress; wait for the panel to reconnect")
 		}
 		return nil
@@ -194,6 +195,8 @@ func changing() (bool, error) {
 }
 func query(ctx context.Context, view, target, user string) (json.RawMessage, error) {
 	switch view {
+	case "system-updates":
+		return systemupdates.Query(ctx)
 	case "smart":
 		return smart.Query(ctx, target)
 	case "module-sources", "module-catalog":
@@ -235,6 +238,9 @@ func query(ctx context.Context, view, target, user string) (json.RawMessage, err
 	return host.Query(ctx, view, target)
 }
 func plan(ctx context.Context, action string, p map[string]any, user string) (json.RawMessage, error) {
+	if systemupdates.IsAction(action) {
+		return systemupdates.Plan(ctx, action, p)
+	}
 	if smart.IsAction(action) {
 		return smart.Plan(ctx, action, p)
 	}
@@ -296,6 +302,11 @@ func plan(ctx context.Context, action string, p map[string]any, user string) (js
 	return host.Plan(ctx, action, p)
 }
 func execute(ctx context.Context, action string, p map[string]any, r *systemops.Reporter) (json.RawMessage, error) {
+	if systemupdates.IsAction(action) {
+		expected, _ := ctx.Value(validatedPlanKey{}).(string)
+		authorize, _ := ctx.Value(moduleAuthorizationKey{}).(func() error)
+		return systemupdates.Execute(ctx, action, p, expected, authorize)
+	}
 	if smart.IsAction(action) {
 		expected, _ := ctx.Value(validatedPlanKey{}).(string)
 		authorize, _ := ctx.Value(moduleAuthorizationKey{}).(func() error)

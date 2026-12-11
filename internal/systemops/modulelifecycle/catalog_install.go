@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 )
 
 // Assemble only inspected single-module receipts. prepare opens the resulting
@@ -83,7 +84,7 @@ func (s lifecycle) catalogInstall(ctx context.Context, selection *prepared, name
 	if err != nil {
 		return nil, err
 	}
-	if !registryEqual(plan.installed, selection.installed) {
+	if !registryEqual(plan.installed, selection.installed) || !slices.Equal(plan.packages, selection.packages) || !slices.Equal(plan.packageChanges, selection.packageChanges) {
 		plan.archive.Close()
 		return nil, reject("State has changed. Review a new operation plan.")
 	}

@@ -307,6 +307,9 @@ func (s *service) queue(ctx context.Context, a, version string) error {
 		}
 	}
 	v := state{ID: id, Operation: strings.TrimPrefix(a, "system.update."), Phase: "queued", StartedAt: s.timestamp(), Version: version, Runtime: runtime, Worker: worker, Retry: retry}
+	if retry && runtime == "" {
+		v.Phase = "recovery-required"
+	}
 	if v.Operation != "rollback" {
 		q, e := s.query(ctx)
 		if e != nil {

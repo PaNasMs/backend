@@ -705,8 +705,14 @@ func TestExplicitRetryKeepsOriginalTransactionOwner(t *testing.T) {
 			if e != nil {
 				t.Fatal(e)
 			}
-			if runtime == "" && args[0] != "/usr/bin/python3" {
-				t.Fatal(args)
+			if runtime == "" {
+				if args[0] != "/usr/bin/python3" || args[2] != "retry-rollback" || current.Phase != "recovery-required" {
+					t.Fatal(current, args)
+				}
+				recovery, e := s.dispatch("recover")
+				if e != nil || recovery[2] != "recover" {
+					t.Fatal(recovery, e)
+				}
 			}
 			if runtime != "" && !strings.Contains(args[0], digest) {
 				t.Fatal(args)

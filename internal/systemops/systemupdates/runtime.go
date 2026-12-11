@@ -78,6 +78,9 @@ func (s *service) dispatch(mode string) ([]string, error) {
 				return nil, e
 			}
 		}
+		if mode == "work" && v.Phase == "recovery-required" && v.Retry {
+			mode = "retry-rollback"
+		}
 		return []string{"/usr/bin/python3", path, mode}, nil
 	}
 	if v.Runtime != runtimeVersion || !digestPattern.MatchString(v.Worker) || !transactionID.MatchString(v.ID) {

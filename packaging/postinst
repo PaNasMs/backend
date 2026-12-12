@@ -18,12 +18,12 @@ case "${1:-}" in
   /usr/lib/panasms/panasms-system-helper smart migrate || echo 'SMART schedule recovery is incomplete; run /usr/lib/panasms/panasms-system-helper smart migrate.' >&2
  ;;
  configure)
-  /usr/lib/panasms/panasms-package-hook clear-bridge
   sharing_rollback=0
   if [ -e /var/lib/panasms-agent/sharing-restore.json ] || [ -L /var/lib/panasms-agent/sharing-restore.json ]; then
    /usr/lib/panasms/panasms-package-hook rollback-install "$(dpkg-query -W '-f=${Version}' panasms-prototype)"
    sharing_rollback=1
   fi
+  /usr/lib/panasms/panasms-package-hook clear-bridge
   if ! getent passwd panasms >/dev/null; then
    adduser --system --group --home /nonexistent --no-create-home --gecos 'PaNasMs prototype service' panasms
    install -d -m 0750 /var/lib/panasms-installer

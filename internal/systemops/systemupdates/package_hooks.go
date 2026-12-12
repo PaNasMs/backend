@@ -387,8 +387,7 @@ func PackageHook(ctx context.Context, args []string) error {
 		case "prepare-activation":
 			return s.prepareHook(ctx, "upgrade", "", args[1])
 		case "rollback-install":
-			_, e := s.rollbackInstall(ctx, args[1], "")
-			return e
+			return s.finishRollbackPreinst(ctx, args[1])
 		case "package-stop":
 			return s.stopForPackage(ctx, args[1])
 		}

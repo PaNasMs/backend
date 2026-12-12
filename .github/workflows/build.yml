@@ -11,8 +11,8 @@ concurrency:
   cancel-in-progress: true
 jobs:
   build:
-    uses: PaNasMs/panasms/.github/workflows/build.yml@f4f854df00e0a0d872a3cfcce2630d21b08b6f94
+    uses: PaNasMs/panasms/.github/workflows/build.yml@fa906d47b806f80104689dd4db8537e0ded2cdd1
     with:
-      build_ref: f4f854df00e0a0d872a3cfcce2630d21b08b6f94
+      build_ref: fa906d47b806f80104689dd4db8537e0ded2cdd1
       backend_ref: ${{ github.sha }}
       paired_ref: ${{ github.event_name == 'pull_request' && github.head_ref || '' }}

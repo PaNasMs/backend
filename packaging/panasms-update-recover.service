@@ -6,7 +6,7 @@ ConditionPathExists=/var/lib/panasms-updates/state.json
 
 [Service]
 Type=oneshot
-ExecStart=/bin/sh -ec 'if [ -x /var/lib/panasms-updates/worker/runner ]; then exec /var/lib/panasms-updates/worker/runner recover; fi; test ! -e /var/lib/panasms-updates/worker/native-owner; test ! -L /var/lib/panasms-updates/worker/native-owner; exec /usr/bin/python3 /var/lib/panasms-updates/worker/system_updates.py recover'
+ExecStart=/usr/lib/panasms/panasms-updater package-recover
 TimeoutStartSec=20min
 UMask=0077
 

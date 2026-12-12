@@ -44,7 +44,6 @@ if ! dpkg-query -W -f='${Status}' panasms-prototype 2>/dev/null | grep -q 'insta
 fi
 printf 'Installing PaNasMs for %s on %s (%s). Existing storage is never formatted or recreated; Linux users are reused.\n' "$admin" "$(hostname)" "$arch"
 export DEBIAN_FRONTEND=noninteractive
-python3 "$repo/packaging/panasms-inspect-hardware"
 apt-get update
 apt-get install -y --no-install-recommends build-essential cmake libfdt-dev device-tree-compiler libpam0g-dev pkg-config ca-certificates curl python3 python3-pil openssl
 scratch=$(mktemp -d /var/tmp/panasms-build.XXXXXXXX)
@@ -68,11 +67,13 @@ runuser -u "$admin" -- env PATH="$scratch/go/bin:/usr/bin:/bin" GOPATH="$scratch
  scripts/build-cooling-deb.sh
 ' bash "$scratch"
 install -d -o "$admin" -g "$(id -gn "$admin")" "$repo/dist"
-package="$repo/dist/panasms-prototype_0.2.5_${arch}.deb"
-install -o "$admin" -g "$(id -gn "$admin")" -m 0644 "$scratch/backend/dist/panasms-prototype_0.2.5_${arch}.deb" "$package"
+core_version=${PANASMS_PACKAGE_VERSION:-$(cat "$repo/VERSION")}
+cooling_version=${PANASMS_COOLING_VERSION:-0.2.0}
+package="$repo/dist/panasms-prototype_${core_version}_${arch}.deb"
+install -o "$admin" -g "$(id -gn "$admin")" -m 0644 "$scratch/backend/dist/panasms-prototype_${core_version}_${arch}.deb" "$package"
 if [[ $disk_fan == 1 ]]; then
- install -m 0644 "$scratch/backend/dist/panasms-cooling_0.2.0_${arch}.deb" "$repo/dist/panasms-cooling_0.2.0_${arch}.deb"
- apt-get install -y --reinstall "$repo/dist/panasms-cooling_0.2.0_${arch}.deb"
+ install -m 0644 "$scratch/backend/dist/panasms-cooling_${cooling_version}_${arch}.deb" "$repo/dist/panasms-cooling_${cooling_version}_${arch}.deb"
+ apt-get install -y --reinstall "$repo/dist/panasms-cooling_${cooling_version}_${arch}.deb"
  panasms-cooling-configure
 fi
 apt-get install -y --reinstall "$package"

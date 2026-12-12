@@ -416,7 +416,7 @@ func TestSharingTargetCapabilityMustMatchConfiguredPackage(t *testing.T) {
 			s, _ := sharingActivationFixture(t, true)
 			s.authorizeTarget = s.requireSharingTarget
 			s.run = func(_ context.Context, args []string, _ systemops.CommandOptions) ([]byte, error) {
-				if !slices.Equal(args, []string{"/usr/bin/python3", "/usr/lib/panasms/management/sharing_compat.py", "target-capabilities"}) {
+				if !slices.Equal(args, []string{"/usr/lib/panasms/panasms-package-hook", "target-capabilities"}) {
 					t.Fatal(args)
 				}
 				return []byte(raw), nil

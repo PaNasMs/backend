@@ -29,9 +29,9 @@ func TestLifecycleOwnsMaintenanceWhileOtherJobsKeepSharedBarrier(t *testing.T) {
 		route  impl
 		owns   bool
 	}
-	cases := []scenario{{"module.catalog-install", legacy, true}, {"module.source-add", legacy, false}, {"module.custom", legacy, false}, {"group.create", goNative, false}}
+	cases := []scenario{{"module.catalog-install", unsupported, true}, {"module.source-add", unsupported, false}, {"module.custom", unsupported, false}, {"group.create", goNative, false}}
 	for _, action := range []string{"module.install", "module.enable", "module.disable", "module.remove", "module.recover"} {
-		cases = append(cases, scenario{action, legacy, false}, scenario{action, goNative, true})
+		cases = append(cases, scenario{action, unsupported, false}, scenario{action, goNative, true})
 	}
 	for _, example := range cases {
 		name := example.action + "-legacy"

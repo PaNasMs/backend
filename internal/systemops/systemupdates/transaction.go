@@ -60,6 +60,11 @@ func (s *service) work(ctx context.Context) error {
 			if e := s.trustKept(b.Folder); e != nil {
 				return e
 			}
+			if !v.Retry {
+				if e := s.rollbackDependencies(ctx, b); e != nil {
+					return e
+				}
+			}
 			var e error
 			units, e = s.services(ctx)
 			if e != nil {
@@ -172,7 +177,7 @@ func (s *service) work(ctx context.Context) error {
 		if e = s.preflight(ctx, entry.Version, true); e != nil {
 			return e
 		}
-		if e = s.aptPlan(ctx, paths); e != nil {
+		if e = s.aptPlan(ctx, paths, downloads); e != nil {
 			return e
 		}
 		if _, e = s.run(ctx, append([]string{"apt-get", "--download-only", "--yes", "--no-remove", "install"}, paths...), commandOptions{Timeout: 1800 * time.Second}); e != nil {

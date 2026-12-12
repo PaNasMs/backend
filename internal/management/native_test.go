@@ -18,20 +18,16 @@ func TestNativeHelperUsesHostNamespace(t *testing.T) {
 func TestMigratedAndLegacyDomainsDispatchExactlyOnce(t *testing.T) {
 	check := func(mode string, body any, want impl) {
 		t.Helper()
-		nativeHits, legacyHits := 0, 0
+		nativeHits := 0
 		native := func(context.Context, string, string, any) (json.RawMessage, error) {
 			nativeHits++
 			return json.RawMessage(`{}`), nil
 		}
-		legacyRunner := func(context.Context, string, string, any) (json.RawMessage, error) {
-			legacyHits++
-			return json.RawMessage(`{}`), nil
-		}
-		if _, err := route(native, legacyRunner)(context.Background(), mode, "alice", body); err != nil {
+		if _, err := route(native)(context.Background(), mode, "alice", body); err != nil {
 			t.Fatal(err)
 		}
-		if nativeHits+legacyHits != 1 || (want == goNative && nativeHits != 1) || (want == legacy && legacyHits != 1) {
-			t.Fatalf("%s %v: native=%d legacy=%d", mode, body, nativeHits, legacyHits)
+		if want != goNative || nativeHits != 1 {
+			t.Fatalf("%s %v: native=%d", mode, body, nativeHits)
 		}
 	}
 	for view, dst := range queryViews {

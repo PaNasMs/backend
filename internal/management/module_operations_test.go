@@ -90,16 +90,15 @@ func plannedRequest(t *testing.T, h systemops.Handler) *systemops.Request {
 func TestNativeModuleRoutesExactlyOnceWithoutLegacy(t *testing.T) {
 	moduleFixture(t, moduleScript)
 	calls := 0
-	legacyCalls := 0
 	invoke := route(func(context.Context, string, string, any) (json.RawMessage, error) {
 		calls++
 		return nil, errors.New("module failed")
-	}, func(context.Context, string, string, any) (json.RawMessage, error) { legacyCalls++; return nil, nil })
+	})
 	if _, err := invoke(context.Background(), "execute", "alice", Request{Action: "file.copy"}); err == nil {
 		t.Fatal("failure lost")
 	}
-	if calls != 1 || legacyCalls != 0 {
-		t.Fatalf("native=%d legacy=%d", calls, legacyCalls)
+	if calls != 1 {
+		t.Fatalf("native=%d", calls)
 	}
 }
 func TestNativeModulePlanExecuteAndMemberGates(t *testing.T) {
@@ -592,16 +591,15 @@ func TestLegacyDuplicateRegistrationHasOneOwner(t *testing.T) {
 		t.Fatal(e)
 	}
 	calls := 0
-	legacyCalls := 0
 	r := route(func(context.Context, string, string, any) (json.RawMessage, error) {
 		calls++
 		return json.RawMessage(`{}`), nil
-	}, func(context.Context, string, string, any) (json.RawMessage, error) { legacyCalls++; return nil, nil })
+	})
 	if _, e = r(context.Background(), "execute", "alice", Request{Action: "file.copy"}); e != nil {
 		t.Fatal(e)
 	}
-	if calls != 1 || legacyCalls != 0 {
-		t.Fatalf("native=%d legacy=%d", calls, legacyCalls)
+	if calls != 1 {
+		t.Fatalf("native=%d", calls)
 	}
 }
 func TestLegacyFileModuleCustomActionsWithoutMemberAlias(t *testing.T) {
@@ -612,8 +610,8 @@ func TestLegacyFileModuleCustomActionsWithoutMemberAlias(t *testing.T) {
 		os.WriteFile(filepath.Join(modules.Root, "registry.json"), raw, 0644)
 	}
 	save()
-	if dst, e := moduleDestination("actions", "file.custom"); e != nil || dst != legacy {
-		t.Fatalf("legacy custom route lost: %v", e)
+	if _, e := moduleDestination("actions", "file.custom"); e == nil {
+		t.Fatalf("accepted unsupported legacy route: %v", e)
 	}
 	m.Actions = []string{"file.copy"}
 	save()

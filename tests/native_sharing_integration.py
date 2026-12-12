@@ -183,7 +183,7 @@ def namespace(root, loop, binary, prepared, version, nonce):
     (root / 'etc/pam.d/passwd').write_text('password required pam_unix.so\n')
     (root / 'etc/pam.d/samba').write_text('account required pam_unix.so\nsession required pam_permit.so\n')
     (root / 'etc/pam.d/other').write_text('auth required pam_unix.so\naccount required pam_unix.so\npassword required pam_unix.so\nsession required pam_permit.so\n')
-    for name in ('panasms-system-helper', 'panasms-agent', 'panasms-password'):
+    for name in ('panasms-system-helper', 'panasms-agent', 'panasms-password', 'panasms-package-hook', 'panasms-updater'):
         source = Path(binary).parent / name
         if source.is_file():
             shutil.copy(source, root / 'usr/lib/panasms' / name)

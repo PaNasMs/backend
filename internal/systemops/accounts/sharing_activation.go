@@ -458,7 +458,7 @@ func sharingVersion(ctx context.Context) (string, error) {
 }
 
 func (s *sharingService) requireSharingTarget(ctx context.Context, version string) error {
-	raw, err := s.run(ctx, []string{"/usr/bin/python3", "/usr/lib/panasms/management/sharing_compat.py", "target-capabilities"}, systemops.CommandOptions{})
+	raw, err := s.run(ctx, []string{"/usr/lib/panasms/panasms-package-hook", "target-capabilities"}, systemops.CommandOptions{})
 	if err != nil {
 		return reject(sharingActivationRequired)
 	}

@@ -259,12 +259,8 @@ func (s *service) download(ctx context.Context, entry release) (map[string]strin
 	}
 	return paths, nil
 }
-func (s *service) aptPlan(ctx context.Context, paths []string) error {
+func (s *service) aptPlan(ctx context.Context, paths []string, allowed map[string]string) error {
 	b, e := s.run(ctx, append([]string{"apt-get", "--simulate", "--no-remove", "install"}, paths...), commandOptions{})
-	if e != nil {
-		return e
-	}
-	current, e := s.installed(ctx)
 	if e != nil {
 		return e
 	}
@@ -278,7 +274,7 @@ func (s *service) aptPlan(ctx context.Context, paths []string) error {
 				return reject("Invalid package simulation")
 			}
 			name := strings.Split(parts[1], ":")[0]
-			if _, ok := current[name]; !ok {
+			if _, ok := allowed[name]; !ok {
 				return reject("Update system dependencies separately before installing this PaNasMs version: " + name)
 			}
 		}

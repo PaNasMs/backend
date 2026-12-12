@@ -26,6 +26,7 @@ import (
 	"panasms.local/backend/internal/systemops/networknative"
 	"panasms.local/backend/internal/systemops/raid"
 	"panasms.local/backend/internal/systemops/smart"
+	"panasms.local/backend/internal/systemops/systemupdates"
 	"panasms.local/backend/internal/systemops/volumeaccess"
 	"panasms.local/backend/internal/systemops/webaccess"
 	"panasms.local/backend/internal/systemops/worker"
@@ -139,7 +140,12 @@ func main() {
 		if os.Geteuid() != 0 {
 			os.Exit(1)
 		}
-		if err := accounts.SharingCommand(context.Background(), os.Args[2:], os.Stdin, os.Stdout); err != nil {
+		ctx := context.Background()
+		err := accounts.SharingCommand(ctx, os.Args[2:], os.Stdin, os.Stdout)
+		if err == nil && len(os.Args) == 4 && os.Args[2] == "rollback-check" && os.Args[3] == "--source" {
+			err = systemupdates.StageUnpackedRollback(ctx)
+		}
+		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}

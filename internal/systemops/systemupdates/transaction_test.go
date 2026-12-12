@@ -108,6 +108,9 @@ func TestInstallAndPairedRollbackPreserveState(t *testing.T) {
 				case "dpkg-deb":
 					switch args[3] {
 					case "Package":
+						if filepath.Base(args[2]) == "panasms-cooling.deb" {
+							return []byte("panasms-cooling"), nil
+						}
 						return []byte(core), nil
 					case "Version":
 						return []byte("0.2.40"), nil

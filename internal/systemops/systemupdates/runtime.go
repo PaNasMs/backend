@@ -148,6 +148,43 @@ func (s *service) dispatch(mode string) ([]string, error) {
 	}
 	return []string{path, "native-" + mode}, nil
 }
+
+// Package units may start after unpack but before postinst installs the persistent runner.
+func (s *service) packageDispatch(mode string) ([]string, error) {
+	runner := s.path(runnerPath)
+	if _, err := os.Lstat(runner); err == nil {
+		file, err := s.openFile(runner)
+		if err != nil {
+			return nil, err
+		}
+		if err = file.Close(); err != nil {
+			return nil, err
+		}
+		return []string{runner, mode}, nil
+	} else if !os.IsNotExist(err) {
+		return nil, err
+	}
+	if _, err := os.Lstat(s.path(ownerPath)); err == nil {
+		return nil, reject("The persistent native updater is missing")
+	} else if !os.IsNotExist(err) {
+		return nil, err
+	}
+	var v state
+	if err := s.read("state.json", &v); err != nil {
+		return nil, err
+	}
+	if !activePhases[v.Phase] && v.Phase != "recovery-required" {
+		return nil, nil
+	}
+	if v.Runtime != "" || v.Worker != "" {
+		return nil, reject("The persistent native updater is missing")
+	}
+	if err := s.normalizeLegacyModes(); err != nil {
+		return nil, err
+	}
+	return s.dispatch(mode)
+}
+
 func Run(ctx context.Context, args []string) error {
 	if os.Geteuid() != 0 {
 		return reject("System updates require root")
@@ -162,8 +199,14 @@ func Run(ctx context.Context, args []string) error {
 		return s.bootstrap()
 	case "tick":
 		return s.tick(ctx)
-	case "work", "recover", "retry-rollback":
-		argv, e := s.dispatch(mode)
+	case "package-work", "package-recover", "work", "recover", "retry-rollback":
+		var argv []string
+		var e error
+		if original, ok := strings.CutPrefix(mode, "package-"); ok {
+			argv, e = s.packageDispatch(original)
+		} else {
+			argv, e = s.dispatch(mode)
+		}
 		if e != nil {
 			return e
 		}

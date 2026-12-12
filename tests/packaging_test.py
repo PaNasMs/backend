@@ -1,7 +1,8 @@
+import shutil
 import base64
 import json
 import os
-import runpy
+import shlex
 import sqlite3
 from pathlib import Path
 import subprocess
@@ -43,16 +44,16 @@ class PackagingTest(unittest.TestCase):
             root = Path(folder)
             fixture = MaintenanceFixture(root)
             helper = root / 'usr/lib/panasms/panasms-system-helper'
-            helper.parent.mkdir(parents=True)
+            helper.parent.mkdir(parents=True, exist_ok=True)
             helper.write_text('#!/bin/sh\nprintf "%s\\n" "$*" >> "$FIXTURE_SERVICE_LOG"\n[ "$1" != smart ]\n')
             helper.chmod(0o755)
-            compat = helper.parent / 'management/sharing_compat.py'
-            compat.parent.mkdir()
-            compat.write_text('import os\nwith open(os.environ["FIXTURE_SERVICE_LOG"], "a") as f: f.write("package-abort\\n")\n')
+            compat = helper.parent / 'panasms-package-hook'
+            compat.write_text('#!/bin/sh\nprintf "%s\\n" "$*" >> "$FIXTURE_SERVICE_LOG"\n')
+            compat.chmod(0o755)
             script = fixture.rebase((ROOT / 'packaging/postinst').read_text())
             result = subprocess.run([str(fixture.bin / 'sh'), '-c', script, 'postinst', 'abort-upgrade'], env=fixture.env, capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertEqual(fixture.calls(), ['systemctl enable --now panasms-raid-downgrade.timer', 'sharing abort-activation', 'sharing republish', 'package-abort', 'smart migrate'])
+            self.assertEqual(fixture.calls(), ['systemctl enable --now panasms-raid-downgrade.timer', 'clear-bridge', 'sharing abort-activation', 'sharing republish', 'package-abort', 'smart migrate'])
             self.assertIn('SMART schedule recovery is incomplete', result.stderr)
 
     def test_upgrade_accepts_empty_gecos_fields_but_rejects_other_accounts(self):
@@ -75,6 +76,9 @@ class PackagingTest(unittest.TestCase):
                     "usermod": '#!/bin/sh\nprintf "%s\\n" "$*" > "$TEST_NORMALIZED"\n',
                 }.items():
                     fixture.mock(name, body.removeprefix("#!/bin/sh\n"))
+                hook = root / "usr/lib/panasms/panasms-package-hook"
+                hook.parent.mkdir(parents=True, exist_ok=True)
+                hook.symlink_to(shutil.which("true"))
                 normalized = root / "normalized"
                 result = subprocess.run([str(fixture.bin / "sh"), "-c", fixture.rebase(check), "postinst", "configure"],
                     env=dict(fixture.env,
@@ -119,10 +123,11 @@ class PackagingTest(unittest.TestCase):
         script = (ROOT / "scripts/build-deb.sh").read_text()
         depends = next(line for line in script.splitlines() if line.startswith("Depends: "))
         packages = set(depends.removeprefix("Depends: ").split(", "))
+        self.assertTrue(packages.isdisjoint({"python3", "python3-dbus"}))
         required = {
             "raid": {"mdadm", "initramfs-tools"},
             "storage": {"fdisk", "mount", "util-linux", "parted", "smartmontools", "hdparm"},
-            "network": {"hostapd | network-manager", "wpasupplicant", "python3-dbus", "iw", "dnsmasq-base", "nftables"},
+            "network": {"hostapd | network-manager", "wpasupplicant", "iw", "dnsmasq-base", "nftables"},
             "sharing": {"samba", "samba-common-bin", "smbclient", "cifs-utils", "nfs-common", "nfs-kernel-server", "acl"},
             "accounts": {"passwd", "libpam-modules", "libpam-systemd", "rsync"},
             "registry": {"ca-certificates", "openssl"},
@@ -164,34 +169,30 @@ class PackagingTest(unittest.TestCase):
                 self.assertEqual(sentinel.read_text(), "existing configuration")
                 self.assertEqual(fixture.calls(), [])
 
-    def test_hardware_detection_without_control_writes(self):
-        inspect = runpy.run_path(str(ROOT / "packaging/panasms-inspect-hardware"))["inspect"]
-        with tempfile.TemporaryDirectory() as d:
-            root = Path(d)
-            hw = root / "class/hwmon/hwmon0"
-            hw.mkdir(parents=True)
-            for name, value in {
-                "name": "pwmfan",
-                "fan1_input": "3150",
-                "pwm1": "75",
-                "pwm1_enable": "1",
-            }.items():
-                (hw / name).write_text(value)
-            chip = root / "class/pwm/pwmchip0"
-            chip.mkdir(parents=True)
-            (chip / "npwm").write_text("4")
-            report = inspect(root)
-            self.assertEqual(report["fanControllers"][0]["attributes"]["fan1_input"], "3150")
-            self.assertEqual(report["coolingControl"], "unchanged")
-            self.assertEqual(report["supportedCooling"], {"cpu": False, "disk": False})
-            self.assertEqual((hw / "pwm1").read_text(), "75")
-            self.assertFalse((chip / "export").exists())
-            self.assertEqual(report["errors"], [])
-        with tempfile.TemporaryDirectory() as d:
-            self.assertEqual(inspect(Path(d))["fanControllers"], [])
-
     def test_installer_syntax(self):
         subprocess.run(["bash", "-n", str(ROOT / "scripts/install-prototype.sh")], check=True)
+
+    def purge_script(self, fixture, verifier="true"):
+        # Shell cleanup and native verification have independent fixtures. dpkg
+        # embeds the native executable during the package build.
+        script = (ROOT / "packaging/postrm").read_text()
+        start = script.index(" # BEGIN embedded purge verifier")
+        end = script.index(" # END embedded purge verifier", start)
+        registry = fixture.root / "var/lib/panasms-modules/registry.json"
+        ids = " ".join(json.loads(registry.read_text())) if registry.is_file() else ""
+        return fixture.rebase(script[:start] + f" finish_purge() {{ true; }}\n {verifier}\n module_ids={shlex.quote(ids)}\n" + script[end:])
+
+    def test_purge_verifier_failure_precedes_cleanup(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            fixture = MaintenanceFixture(root)
+            keep = root / "etc/panasms/tls.key"
+            keep.parent.mkdir(parents=True)
+            keep.write_bytes(b"retained")
+            result = subprocess.run([str(fixture.bin / "sh"), "-c", self.purge_script(fixture, "false"),
+                                     "postrm", "purge"], env=fixture.env, capture_output=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertEqual(keep.read_bytes(), b"retained")
 
     def test_purge_preserves_unmanaged_files(self):
         with tempfile.TemporaryDirectory() as d:
@@ -212,6 +213,7 @@ class PackagingTest(unittest.TestCase):
                 root / "etc/panasms/panasms.env",
                 root / "etc/panasms/tls.key",
                 root / "etc/panasms/tls.crt",
+                root / "etc/panasms/https.enabled",
                 root / "var/lib/panasms/state.db",
             ]
             for p in owned:
@@ -220,6 +222,12 @@ class PackagingTest(unittest.TestCase):
                 p = root / "var/lib/panasms-agent" / name
                 p.write_text("owned")
                 owned.append(p)
+            records = [root / "var/lib/panasms-installer" / name for name in
+                       ("sharing-compat-v1.json", "sharing-native-v1.json", "hardware.json", "generated-files")]
+            for record in records:
+                record.write_text("completed package state")
+            retained_account = root / "var/lib/panasms-installer/created-user"
+            retained_account.touch()
             backup = root / "var/lib/panasms-agent/backups/fstab.123456"
             backup.write_text("old config")
             pycache = root / "usr/lib/panasms/management/__pycache__/main.cpython-313.pyc"
@@ -239,7 +247,7 @@ class PackagingTest(unittest.TestCase):
             runtime.write_text("cache")
             preserved_runtime = root / "run/panasms-filesystems/user-note"
             preserved_runtime.write_text("keep")
-            script = fixture.rebase((ROOT / "packaging/postrm").read_text())
+            script = self.purge_script(fixture)
             path = root / "postrm"
             path.write_text(script)
             env = fixture.env
@@ -250,6 +258,9 @@ class PackagingTest(unittest.TestCase):
             self.assertEqual(sentinel.read_text(), "user data")
             self.assertEqual(data.read_text(), "storage")
             self.assertEqual(preserved.read_text(), "independent cooling")
+            for record in records:
+                self.assertEqual(record.exists(), os.geteuid() != 0)
+            self.assertTrue(retained_account.is_file())
             self.assertEqual(backup.exists(), os.geteuid() != 0)
             self.assertEqual(pycache.exists(), os.geteuid() != 0)
             self.assertEqual(runtime.exists(), os.geteuid() != 0)
@@ -280,11 +291,13 @@ class PackagingTest(unittest.TestCase):
                  "signers": ["panasms-local", "panasms-ci"], "official": True}]))
             hold = modules / (".source-add-hold-orphan." + "ab" * 16)
             hold.write_text("H panasms source-add hold v1\n" + hold.name + "\n")
-            (modules / "registry.json").write_text("{}")
+            (modules / "registry.json").write_text('{"fixture": {}}')
+            extra = modules / "operator-note"
+            extra.write_text("keep")
             (modules / "fixture/manifest.json").write_text("{}")
             fixture = MaintenanceFixture(root)
             script = root / "postrm"
-            script.write_text(fixture.rebase((ROOT / "packaging/postrm").read_text()))
+            script.write_text(self.purge_script(fixture))
             subprocess.run([str(fixture.bin / "sh"), str(script), "purge"], env=fixture.env, check=True, capture_output=True)
             self.assertFalse((keys / "orphan.pem").exists())
             self.assertEqual({name: (keys / name).read_bytes() for name in official}, official)
@@ -292,6 +305,7 @@ class PackagingTest(unittest.TestCase):
             self.assertEqual(hold.read_text(), "H panasms source-add hold v1\n" + hold.name + "\n")
             self.assertFalse((modules / "registry.json").exists())
             self.assertFalse((modules / "fixture").exists())
+            self.assertEqual(extra.read_text(), "keep")
             # Reinstall ships only the official keys; the orphan publisher stays untrusted.
             for name, raw in official.items():
                 (keys / name).write_bytes(raw)
@@ -316,12 +330,22 @@ class PackagingTest(unittest.TestCase):
                 db.execute("insert into jobs values ('running')")
             db.close()
             script = fixture.rebase((ROOT / "packaging/prerm").read_text())
-            db_in_script = root / "var/lib/panasms-agent/jobs.db"
-            db_in_script.parent.mkdir(parents=True)
-            dbpath.rename(db_in_script)
-            dbpath = db_in_script
+            gate = root / "usr/lib/panasms/panasms-package-hook"
+            gate.parent.mkdir(parents=True)
+            gate.write_text(f'#!{sys.executable}\n' + """import os, sqlite3, sys
+from pathlib import Path
+home = Path(os.environ["HOME"])
+if sys.argv[1:] == ["removal-check"]:
+    with sqlite3.connect(home / "jobs.db") as db:
+        busy = db.execute("SELECT COUNT(*) FROM jobs WHERE status IN ('queued','running')").fetchone()[0]
+    sys.exit(bool(busy))
+if sys.argv[1:] == ["remove-transactions"]:
+    sys.exit((home / "pending-transaction").exists())
+sys.exit(1)
+""")
+            gate.chmod(0o755)
             helper = root / "usr/lib/panasms/panasms-system-helper"
-            helper.parent.mkdir(parents=True)
+            helper.parent.mkdir(parents=True, exist_ok=True)
             helper.write_text('#!/bin/sh\nprintf "%s\\n" "helper $*" >> "$FIXTURE_SERVICE_LOG"\n')
             helper.chmod(0o755)
             for name in ("management/storage_reshape.py", "management/wifi.py", "management/sharing.py", "sharing-install.py"):
@@ -343,6 +367,12 @@ class PackagingTest(unittest.TestCase):
             with sqlite3.connect(dbpath) as db:
                 db.execute("update jobs set status='succeeded'")
             db.close()
+            pending = root / "pending-transaction"
+            pending.touch()
+            result = subprocess.run([str(fixture.bin / "sh"), str(path), "remove"], env=env, capture_output=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertFalse(log.exists())
+            pending.unlink()
             (root / "activating").touch()
             fixture.mock("sleep", "exit 0\n")
             subprocess.run([str(fixture.bin / "sh"), str(path), "remove"], env=env, capture_output=True, check=True)
@@ -368,7 +398,7 @@ class PackagingTest(unittest.TestCase):
             (root / "etc/panasms").symlink_to(root / "outside", target_is_directory=True)
             fixture = MaintenanceFixture(root)
             p = root / "script"
-            p.write_text(fixture.rebase((ROOT / "packaging/postrm").read_text()))
+            p.write_text(self.purge_script(fixture))
             result = subprocess.run([str(fixture.bin / "sh"), str(p), "purge"],
                                     env=fixture.env, capture_output=True)
             self.assertNotEqual(result.returncode, 0)

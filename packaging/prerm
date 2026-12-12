@@ -20,23 +20,11 @@ case "${1:-}" in failed-upgrade)
   echo 'Package replacement requires exclusive maintenance. Use the panel updater or panasms-maintenance.' >&2
   exit 1
  fi
- python3 - <<'CHECK'
-import sqlite3, json, os
-from pathlib import Path
-update=Path('/var/lib/panasms-updates/state.json')
-if update.exists():
-    s=json.loads(update.read_text())
-    if s.get('phase') in ('queued','checking','downloading','preparing','backing-up','installing','verifying','rolling-back','recovery-required') and os.environ.get('PANASMS_UPDATE_TRANSACTION') != s.get('id'):
-        raise SystemExit('A PaNasMs update transaction is active.')
-web=Path('/var/lib/panasms-agent/web-access.json')
-if web.exists() and json.loads(web.read_text()).get('phase') in ('scheduled','applying'):
-    raise SystemExit('Wait for the HTTP port change to finish before package changes.')
-p=Path('/var/lib/panasms-agent/jobs.db')
-if p.exists():
-    with sqlite3.connect(str(p)) as db:
-        if db.execute("SELECT count(*) FROM jobs WHERE status IN ('queued','running')").fetchone()[0]:
-            raise SystemExit('PaNasMs has active operations. Wait for completion or cancel queued tasks before package changes.')
-CHECK
+ /usr/lib/panasms/panasms-package-hook removal-check
+ if [ "$1" = remove ]; then
+  /usr/lib/panasms/panasms-package-hook remove-transactions
+  /usr/lib/panasms/panasms-system-helper sharing check-removal
+ fi
  /usr/lib/panasms/panasms-system-helper network-services check-removal
  if [ "$1" = remove ] || { [ "$1" = upgrade ] && [ -n "${2:-}" ] && dpkg --compare-versions "$2" lt "$(dpkg-query -W '-f=${Version}' panasms-prototype)"; }; then
   /usr/lib/panasms/panasms-system-helper raid check-removal
@@ -46,7 +34,7 @@ CHECK
   /usr/lib/panasms/panasms-system-helper network-access remove
  fi
  if [ "$1" = upgrade ]; then
-  python3 /usr/lib/panasms/management/sharing_compat.py package-stop "$2"
+  /usr/lib/panasms/panasms-package-hook package-stop "$2"
  fi
  systemctl stop panasms-raid-downgrade.timer
  # A running finalization owns the storage lock until mdadm returns.
@@ -66,6 +54,7 @@ CHECK
  systemctl stop panasms-core.service panasms-agent.service
  systemctl stop panasms-sharing.timer panasms-sharing.service || true
  if [ "$1" = upgrade ] && [ -n "${2:-}" ] && dpkg --compare-versions "$2" lt "$(dpkg-query -W '-f=${Version}' panasms-prototype)"; then
+  /usr/lib/panasms/panasms-package-hook downgrade-bridge "$2"
   /usr/lib/panasms/panasms-system-helper smart downgrade
   /usr/lib/panasms/panasms-system-helper sharing prepare-downgrade
  fi

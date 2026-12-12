@@ -192,6 +192,40 @@ func TestLegacyOwnerIsExplicit(t *testing.T) {
 		t.Fatal("terminal transaction restarted")
 	}
 }
+func TestPackageDispatchBeforeAndAfterBootstrap(t *testing.T) {
+	s := fixture(t)
+	if e := os.Remove(s.path(ownerPath)); e != nil {
+		t.Fatal(e)
+	}
+	for _, name := range []string{"system_updates.py", "common.py", "sharing_compat.py"} {
+		put(t, s, updateRoot+"/worker/"+name, []byte("legacy"))
+	}
+	if err := os.Chmod(s.path(updateRoot+"/worker"), 0770); err != nil {
+		t.Fatal(err)
+	}
+	save(t, s, "state.json", state{Phase: "installing"})
+	argv, err := s.packageDispatch("recover")
+	if err != nil || len(argv) != 3 || argv[2] != "recover" || argv[1] != s.path(updateRoot+"/worker/system_updates.py") {
+		t.Fatal(argv, err)
+	}
+	save(t, s, "state.json", state{Phase: "installing", Runtime: runtimeVersion})
+	if _, err = s.packageDispatch("recover"); err == nil {
+		t.Fatal("native journal without runner accepted")
+	}
+	save(t, s, "state.json", state{Phase: "installing"})
+	if err = os.Symlink("missing", s.path(ownerPath)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.packageDispatch("recover"); err == nil {
+		t.Fatal("dangling native marker selected legacy worker")
+	}
+	put(t, s, runnerPath, []byte("retained runner"))
+	argv, err = s.packageDispatch("work")
+	if err != nil || len(argv) != 2 || argv[0] != s.path(runnerPath) || argv[1] != "work" {
+		t.Fatal(argv, err)
+	}
+}
+
 func TestQueueBindsApprovedRelease(t *testing.T) {
 	s := fixture(t)
 	c := catalogFixture(t, s)
@@ -718,5 +752,60 @@ func TestExplicitRetryKeepsOriginalTransactionOwner(t *testing.T) {
 				t.Fatal(args)
 			}
 		})
+	}
+}
+
+func TestManualRollbackRefusesMissingSystemDependency(t *testing.T) {
+	s := fixture(t)
+	folder := s.path(updateRoot + "/backups/" + strings.Repeat("a", 32))
+	path := filepath.Join(folder, "previous.deb")
+	backup := backupState{Complete: true, Folder: folder, PairHash: strings.Repeat("f", 64), Packages: []string{path}}
+	run := s.run
+	s.run = func(ctx context.Context, args []string, options commandOptions) ([]byte, error) {
+		if args[0] == "dpkg-deb" {
+			return []byte(core), nil
+		}
+		if args[0] == "apt-get" {
+			if !reflect.DeepEqual(args, []string{"apt-get", "--simulate", "--no-remove", "install", path}) {
+				t.Fatalf("unexpected rollback simulation: %v", args)
+			}
+			return []byte("Inst python3-dbus (1.3.2 Debian)\nInst panasms-prototype (0.2.39 local)\n"), nil
+		}
+		return run(ctx, args, options)
+	}
+	err := s.rollbackDependencies(context.Background(), backup)
+	if err == nil || !strings.Contains(err.Error(), "python3-dbus") {
+		t.Fatalf("missing archived dependency was not reported: %v", err)
+	}
+	if _, err := os.Stat(s.path(sharingGuard)); !os.IsNotExist(err) {
+		t.Fatal("rollback guard changed during simulation", err)
+	}
+}
+
+func TestRollbackCanReinstallArchivedCoolingPackage(t *testing.T) {
+	s := fixture(t)
+	folder := s.path(updateRoot + "/backups/" + strings.Repeat("c", 32))
+	corePath, coolingPath := filepath.Join(folder, "old-core.deb"), filepath.Join(folder, "old-cooling.deb")
+	b := backupState{Complete: true, Folder: folder, PairHash: strings.Repeat("a", 64), Packages: []string{corePath, coolingPath}}
+	s.run = func(_ context.Context, args []string, _ commandOptions) ([]byte, error) {
+		switch args[0] {
+		case "dpkg-deb":
+			if args[2] == coolingPath {
+				return []byte("panasms-cooling"), nil
+			}
+			return []byte(core), nil
+		case "apt-get":
+			return []byte("Inst panasms-cooling (0.2.39 local)\nInst panasms-prototype (0.2.39 local)\n"), nil
+		default:
+			t.Fatalf("unexpected command: %v", args)
+			return nil, nil
+		}
+	}
+	if err := s.rollbackDependencies(context.Background(), b); err != nil {
+		t.Fatal(err)
+	}
+	b.Packages = []string{corePath}
+	if err := s.rollbackDependencies(context.Background(), b); err == nil {
+		t.Fatal("accepted cooling outside the archive")
 	}
 }

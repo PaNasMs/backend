@@ -198,6 +198,11 @@ func (s *service) plan(ctx context.Context, a string, p map[string]any) (planRes
 		if e = s.trustKept(b.Folder); e != nil {
 			return out, e
 		}
+		if q.State.Phase != "recovery-required" {
+			if e = s.rollbackDependencies(ctx, b); e != nil {
+				return out, e
+			}
+		}
 		target = b.Version
 		out.Target = b.Version
 		out.Details = []string{b.Version, "Restore previous PaNasMs packages, settings and databases. User files are not restored."}

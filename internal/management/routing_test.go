@@ -8,7 +8,7 @@ import (
 	"testing"
 )
 
-// recordingRunner captures whether the legacy fallback was invoked.
+// recordingRunner records whether a request reached the native helper.
 func recordingRunner(hit *bool) runner {
 	return func(context.Context, string, string, any) (json.RawMessage, error) {
 		*hit = true
@@ -16,96 +16,28 @@ func recordingRunner(hit *bool) runner {
 	}
 }
 
-func TestRouteUnknownModeRejectedBeforeDispatch(t *testing.T) {
-	var hit bool
-	r := route(nil, recordingRunner(&hit))
-	if _, err := r(context.Background(), "bogus", "u", Request{}); err == nil {
-		t.Fatal("unknown mode should be rejected")
-	}
-	if hit {
-		t.Error("legacy runner must not run for an unknown mode")
-	}
-}
-
-func TestRouteEmptyViewRejected(t *testing.T) {
-	var hit bool
-	r := route(nil, recordingRunner(&hit))
-	if _, err := r(context.Background(), "query", "u", map[string]string{"view": ""}); !errors.Is(err, ErrUnknownView) {
-		t.Fatalf("empty view: got %v, want ErrUnknownView", err)
-	}
-	if hit {
-		t.Error("legacy runner must not run for an empty view")
-	}
-}
-
-func TestRouteSystemUpdatesRequiresNativeHandler(t *testing.T) {
-	var hit bool
-	r := route(nil, recordingRunner(&hit))
-	if _, err := r(context.Background(), "query", "u", map[string]string{"view": "system-updates"}); err == nil {
-		t.Fatal("missing native update handler must fail")
-	}
-	if hit {
-		t.Error("system update query must not fall back to Python")
-	}
-}
-
-func TestRouteModuleExtensionViewGoesLegacy(t *testing.T) {
+func TestUnsupportedRequestsRejectedBeforeDispatch(t *testing.T) {
 	isolateModuleRegistry(t)
-	// "files" is served by a module query extension, not enumerated in the
-	// table, but must still route to legacy rather than be rejected.
-	var hit bool
-	r := route(nil, recordingRunner(&hit))
-	if _, err := r(context.Background(), "query", "u", map[string]string{"view": "files"}); err != nil {
-		t.Fatalf("extension view: %v", err)
-	}
-	if !hit {
-		t.Error("module extension view should reach the legacy runner")
-	}
-}
-
-func TestRoutePlanUnlistedActionGoesLegacy(t *testing.T) {
-	isolateModuleRegistry(t)
-	// Unlisted actions are resolved (and possibly rejected) by the legacy
-	// dispatcher, matching main.py; the router must not reject them itself.
-	var hit bool
-	r := route(nil, recordingRunner(&hit))
-	if _, err := r(context.Background(), "plan", "u", Request{Action: "module.custom"}); err != nil {
-		t.Fatalf("unlisted action: %v", err)
-	}
-	if !hit {
-		t.Error("unlisted action should reach the legacy runner")
+	for _, item := range []struct {
+		mode string
+		body any
+		want error
+	}{
+		{"bogus", Request{}, nil},
+		{"query", map[string]string{"view": ""}, ErrUnknownView},
+		{"query", map[string]string{"view": "files"}, ErrUnknownView},
+		{"plan", Request{Action: "module.custom"}, ErrUnknownAction},
+	} {
+		var hit bool
+		_, err := route(recordingRunner(&hit))(context.Background(), item.mode, "alice", item.body)
+		if err == nil || hit || (item.want != nil && !errors.Is(err, item.want)) {
+			t.Fatalf("%s: dispatched=%v err=%v", item.mode, hit, err)
+		}
 	}
 }
-
-func TestRouteGoNativeWithoutHandlerErrors(t *testing.T) {
-	// Force a goNative route and confirm that with no registered handler the
-	// router errors rather than silently reaching Python.
-	queryViews["__test_go__"] = goNative
-	defer delete(queryViews, "__test_go__")
-	var hit bool
-	r := route(nil, recordingRunner(&hit))
-	if _, err := r(context.Background(), "query", "u", map[string]string{"view": "__test_go__"}); err == nil {
-		t.Fatal("goNative route with nil handler must error")
-	}
-	if hit {
-		t.Error("legacy runner must not be used as a fallback for a Go route")
-	}
-}
-
-func TestRouteGoNativeDispatchesToHandler(t *testing.T) {
-	queryViews["__test_go__"] = goNative
-	defer delete(queryViews, "__test_go__")
-	var nativeHit, legacyHit bool
-	native := func(context.Context, string, string, any) (json.RawMessage, error) {
-		nativeHit = true
-		return json.RawMessage(`{}`), nil
-	}
-	r := route(native, recordingRunner(&legacyHit))
-	if _, err := r(context.Background(), "query", "u", map[string]string{"view": "__test_go__"}); err != nil {
-		t.Fatalf("go route: %v", err)
-	}
-	if !nativeHit || legacyHit {
-		t.Errorf("native=%v legacy=%v; want native only", nativeHit, legacyHit)
+func TestMissingNativeRunner(t *testing.T) {
+	if _, err := route(nil)(context.Background(), "query", "alice", map[string]string{"view": "system-updates"}); err == nil {
+		t.Fatal("missing native runner accepted")
 	}
 }
 
@@ -144,24 +76,22 @@ func isolateModuleRegistry(t *testing.T) {
 
 func TestFolderQueriesNeverFallbackToPython(t *testing.T) {
 	for _, view := range []string{"home-folders", "data-folders", "mount-folders", "personal-folders"} {
-		hit := false
 		r := route(func(context.Context, string, string, any) (json.RawMessage, error) {
 			return nil, errors.New("native failure")
-		}, recordingRunner(&hit))
+		})
 		_, err := r(context.Background(), "query", "member", map[string]string{"view": view})
-		if err == nil || hit {
-			t.Fatal(view, err, hit)
+		if err == nil {
+			t.Fatal(view, err)
 		}
 	}
 }
 
 func TestCatalogRecoveryNeverFallsBackToLegacyMutations(t *testing.T) {
-	var hit bool
 	r := route(func(context.Context, string, string, any) (json.RawMessage, error) {
 		return nil, errors.New("native inspection failed")
-	}, recordingRunner(&hit))
-	if _, err := r(context.Background(), "recover", "admin", Request{Action: "module.catalog-install"}); err == nil || hit {
-		t.Fatal(err, hit)
+	})
+	if _, err := r(context.Background(), "recover", "admin", Request{Action: "module.catalog-install"}); err == nil {
+		t.Fatal(err)
 	}
 	if actionModules["module.catalog-install"] != goNative {
 		t.Fatal("catalog selection/download route changed")
@@ -170,17 +100,17 @@ func TestCatalogRecoveryNeverFallsBackToLegacyMutations(t *testing.T) {
 
 func TestModuleLifecycleNativeFailuresNeverFallBackToPython(t *testing.T) {
 	failure := errors.New("native lifecycle failed")
-	hit := false
+
 	r := route(func(context.Context, string, string, any) (json.RawMessage, error) {
 		return nil, failure
-	}, recordingRunner(&hit))
-	if _, err := r(context.Background(), "query", "member", map[string]string{"view": "modules"}); !errors.Is(err, failure) || hit {
-		t.Fatal("native module query fell back", err, hit)
+	})
+	if _, err := r(context.Background(), "query", "member", map[string]string{"view": "modules"}); !errors.Is(err, failure) {
+		t.Fatal("native module query fell back", err)
 	}
 	for _, action := range []string{"module.install", "module.enable", "module.disable", "module.remove", "module.recover", "module.catalog-install", "module.source-add", "module.source-remove"} {
 		for _, mode := range []string{"plan", "execute", "recover"} {
-			if _, err := r(context.Background(), mode, "admin", Request{Action: action}); !errors.Is(err, failure) || hit {
-				t.Fatal("native lifecycle fell back", action, mode, err, hit)
+			if _, err := r(context.Background(), mode, "admin", Request{Action: action}); !errors.Is(err, failure) {
+				t.Fatal("native lifecycle fell back", action, mode, err)
 			}
 		}
 	}
@@ -195,11 +125,11 @@ func TestRAIDRoutesNeverRetryLegacy(t *testing.T) {
 	failure := errors.New("native RAID failure")
 	for _, action := range []string{"raid.create", "raid.delete", "raid.add", "raid.grow", "raid.replace", "raid.pause", "raid.resume", "raid.check", "raid.check-stop", "raid.convert"} {
 		for _, mode := range []string{"plan", "execute", "recover"} {
-			legacyHit := false
-			runner := route(func(context.Context, string, string, any) (json.RawMessage, error) { return nil, failure }, recordingRunner(&legacyHit))
+
+			runner := route(func(context.Context, string, string, any) (json.RawMessage, error) { return nil, failure })
 			_, err := runner(context.Background(), mode, "admin", map[string]any{"action": action, "params": map[string]any{}})
-			if !errors.Is(err, failure) || legacyHit {
-				t.Fatalf("%s %s: %v, legacy=%v", action, mode, err, legacyHit)
+			if !errors.Is(err, failure) {
+				t.Fatalf("%s %s: %v", action, mode, err)
 			}
 		}
 	}

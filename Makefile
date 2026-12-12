@@ -7,6 +7,8 @@ check-race:
 	go test -buildvcs=false -tags pam -race ./...
 build:
 	mkdir -p bin
+	go build -buildvcs=false -trimpath -o bin/panasms-admin ./cmd/panasms-admin
+	go build -buildvcs=false -trimpath -o bin/panasms-package-hook ./cmd/panasms-package-hook
 	go build -buildvcs=false -trimpath -o bin/panasms-updater ./cmd/panasms-updater
 	go build -buildvcs=false -trimpath -o bin/panasms-oled ./cmd/panasms-oled
 	go build -buildvcs=false -trimpath -o bin/panasms-core ./cmd/panasms-core

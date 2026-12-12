@@ -252,6 +252,9 @@ func validateManifest(m Manifest, core, architecture string, installing bool) er
 	if !ok || len(files) == 0 || len(files) > 2000 {
 		return reject("Module has no files")
 	}
+	if err := rejectPythonBackend(m); err != nil {
+		return err
+	}
 	for path, value := range files {
 		valid := path == "LICENSE" || path == "NOTICE" || payloadPattern.MatchString(path)
 		for _, part := range strings.Split(path, "/") {
@@ -273,6 +276,9 @@ func validateManifest(m Manifest, core, architecture string, installing bool) er
 		handlers, ok := value.([]any)
 		if !ok {
 			return reject("Invalid module handlers")
+		}
+		if len(handlers) > 0 && text(m, "operations") != "bin/server" {
+			return reject("Update module " + id + " to a release with native operations")
 		}
 		prefix := id
 		if id == "files" && kind == "actions" {

@@ -67,10 +67,6 @@ type Manager struct {
 	run        func(context.Context, string, string, any) (json.RawMessage, error)
 }
 
-func helper(ctx context.Context, mode, user string, body any) (json.RawMessage, error) {
-	return runHelper(ctx, mode, user, body, []string{"/usr/bin/python3", "-B", "/usr/lib/panasms/management/main.py"})
-}
-
 func helperArgs(mode, user string, executable []string) []string {
 	args := []string{"--mount=/proc/1/ns/mnt", "--"}
 	args = append(args, executable...)
@@ -194,7 +190,7 @@ func Open(path string) (*Manager, error) {
 		db.Close()
 		return nil, e
 	}
-	m := &Manager{db: db, queue: make(chan work, 32), finished: make(chan struct{}), wake: make(chan struct{}, 1), run: route(nativeRun, helper), controls: make(map[string]*control)}
+	m := &Manager{db: db, queue: make(chan work, 32), finished: make(chan struct{}), wake: make(chan struct{}, 1), run: route(nativeRun), controls: make(map[string]*control)}
 	go m.worker()
 	return m, nil
 }

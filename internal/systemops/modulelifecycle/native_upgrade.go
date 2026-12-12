@@ -23,8 +23,25 @@ func MigrateNativeUnits() error {
 	return (lifecycle{store: store{root: "/var/lib/panasms-modules"}, units: "/etc/systemd/system"}).nativeUpgrade(true)
 }
 
+func rejectPythonBackend(m Manifest) error {
+	files, _ := object(m, "files")
+	for path := range files {
+		if !strings.HasPrefix(path, "backend/") && !strings.HasPrefix(path, "bin/") {
+			continue
+		}
+		switch filepath.Ext(path) {
+		case ".py", ".pyc", ".pyo":
+			return reject("Update module " + text(m, "id") + " to a release with native operations")
+		}
+	}
+	return nil
+}
+
 func (s lifecycle) checkNativeModule(m Manifest) error {
 	id := text(m, "id")
+	if err := rejectPythonBackend(m); err != nil {
+		return err
+	}
 	for _, kind := range []string{"actions", "queries"} {
 		if raw := m[kind]; raw != nil {
 			handlers, ok := raw.([]any)
@@ -35,7 +52,7 @@ func (s lifecycle) checkNativeModule(m Manifest) error {
 	}
 	needsServer := false
 	for _, field := range []string{"service", "operations"} {
-		if m[field] == nil || m[field] == "" {
+		if m[field] == nil || m[field] == "" || field == "service" && m[field] == false {
 			continue
 		}
 		if text(m, field) != "bin/server" {

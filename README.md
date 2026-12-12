@@ -502,6 +502,10 @@ This requires administrator-assisted account recovery; Shared folders → Restor
 credentials. After recovery, retry the retained updater with
 `sudo /var/lib/panasms-updates/worker/runner retry-rollback`.
 
+Before a manual rollback starts, the updater simulates installing the saved packages. If a
+previous release needs a system dependency that has since been removed, install that dependency
+and request the rollback again. Existing recovery transactions continue with their recorded owner.
+
 Package conversion changes only recognized native preexec hooks and never starts an inactive SMB/NFS
 server. Arbitrary manual downgrades to older packages without the preparation contract are not a
 verified rollback path.

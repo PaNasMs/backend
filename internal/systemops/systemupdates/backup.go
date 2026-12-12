@@ -236,6 +236,15 @@ func (s *service) validateBackup(b backupState) error {
 	}
 	return nil
 }
+// A retained package may depend on system packages removed since the update.
+// Check before stopping services or writing a restore guard for a new rollback.
+func (s *service) rollbackDependencies(ctx context.Context, b backupState) error {
+	if err := s.validateBackup(b); err != nil {
+		return err
+	}
+	return s.aptPlan(ctx, b.Packages)
+}
+
 func (s *service) backup(ctx context.Context, units []string) error {
 	unlock, e := s.sharingLocked(ctx)
 	if e != nil {

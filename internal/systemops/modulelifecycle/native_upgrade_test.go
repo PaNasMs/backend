@@ -77,6 +77,16 @@ func TestUpgradeChecksInstalledModulesAndMigratesOnlyOwnedUnitLine(t *testing.T)
 	}
 	m["operations"] = "bin/server"
 	install(payload)
+	m["files"].(map[string]any)["backend/worker.py"] = strings.Repeat("a", 64)
+	if err = s.checkNativeModule(m); err == nil || !strings.Contains(err.Error(), "native operations") {
+		t.Fatal(err)
+	}
+	delete(m["files"].(map[string]any), "backend/worker.py")
+	m["service"] = false
+	if err = s.checkNativeModule(m); err != nil {
+		t.Fatal(err)
+	}
+	m["service"] = "bin/server"
 	foreign := bytes.Replace(legacy, []byte("ExecStart="), []byte("ExecStart=/usr/bin/python3 "), 1)
 	if err = os.WriteFile(path, foreign, 0644); err != nil {
 		t.Fatal(err)

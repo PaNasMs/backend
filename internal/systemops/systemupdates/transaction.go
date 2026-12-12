@@ -60,6 +60,11 @@ func (s *service) work(ctx context.Context) error {
 			if e := s.trustKept(b.Folder); e != nil {
 				return e
 			}
+			if !v.Retry {
+				if e := s.rollbackDependencies(ctx, b); e != nil {
+					return e
+				}
+			}
 			var e error
 			units, e = s.services(ctx)
 			if e != nil {

@@ -754,3 +754,27 @@ func TestExplicitRetryKeepsOriginalTransactionOwner(t *testing.T) {
 		})
 	}
 }
+
+func TestManualRollbackRefusesMissingSystemDependency(t *testing.T) {
+	s := fixture(t)
+	folder := s.path(updateRoot + "/backups/" + strings.Repeat("a", 32))
+	path := filepath.Join(folder, "previous.deb")
+	backup := backupState{Complete: true, Folder: folder, PairHash: strings.Repeat("f", 64), Packages: []string{path}}
+	run := s.run
+	s.run = func(ctx context.Context, args []string, options commandOptions) ([]byte, error) {
+		if args[0] == "apt-get" {
+			if !reflect.DeepEqual(args, []string{"apt-get", "--simulate", "--no-remove", "install", path}) {
+				t.Fatalf("unexpected rollback simulation: %v", args)
+			}
+			return []byte("Inst python3-dbus (1.3.2 Debian)\nInst panasms-prototype (0.2.39 local)\n"), nil
+		}
+		return run(ctx, args, options)
+	}
+	err := s.rollbackDependencies(context.Background(), backup)
+	if err == nil || !strings.Contains(err.Error(), "python3-dbus") {
+		t.Fatalf("missing archived dependency was not reported: %v", err)
+	}
+	if _, err := os.Stat(s.path(sharingGuard)); !os.IsNotExist(err) {
+		t.Fatal("rollback guard changed during simulation", err)
+	}
+}

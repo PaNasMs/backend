@@ -45,7 +45,6 @@ chmod 0700 "$hook_dir/helper"
  rmdir /var/lib/panasms-agent/module-uploads 2>/dev/null || true
  clean_matching /etc/systemd/system -regex '.*/panasms-module-[a-z][a-z0-9-]{1,39}\.service'
  clean_matching /run/panasms-filesystems -uid 0 -regex '.*/[a-zA-Z0-9_-]+\.(json|lock|tmp)'
- clean_matching /usr/lib/panasms/management/__pycache__ -uid 0 -name '*.pyc'
  clean_matching /etc/panasms/module-keys -uid "$owner" ! -name 'panasms-*' -regex '.*/[a-zA-Z0-9_-]{1,64}\.pem'
  clean_matching /var/lib/panasms-agent/backups -uid 0 -regex '.*/[A-Za-z0-9_.-]+\.[0-9]+'
  clean_matching /var/lib/panasms-agent -uid 0 -name home-move.lock
@@ -59,7 +58,7 @@ chmod 0700 "$hook_dir/helper"
   rmdir "/etc/systemd/system/$unit.d" 2>/dev/null || true
  done
  rm -f -- /etc/panasms/module-sources.json /etc/panasms/updates.json /etc/panasms/disk-sleep.json /etc/panasms/oled.json /run/lock/panasms-oled-config.lock /etc/panasms/sharing.json
- for folder in /run/panasms-filesystems /usr/lib/panasms/management/__pycache__ /usr/lib/panasms/management /usr/lib/panasms /var/lib/panasms-agent/network-native /var/lib/panasms-agent/network-access /var/lib/panasms-agent/network-sharing /var/lib/panasms-agent/network-wifi /run/panasms-network /var/lib/panasms-agent/backups; do
+ for folder in /run/panasms-filesystems /var/lib/panasms-agent/network-native /var/lib/panasms-agent/network-access /var/lib/panasms-agent/network-sharing /var/lib/panasms-agent/network-wifi /run/panasms-network /var/lib/panasms-agent/backups; do
   rmdir "$folder" 2>/dev/null || true
  done
  for timer in /etc/systemd/system/panasms-smart-*.timer; do

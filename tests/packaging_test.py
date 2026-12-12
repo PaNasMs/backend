@@ -230,7 +230,7 @@ class PackagingTest(unittest.TestCase):
             retained_account.touch()
             backup = root / "var/lib/panasms-agent/backups/fstab.123456"
             backup.write_text("old config")
-            pycache = root / "usr/lib/panasms/management/__pycache__/main.cpython-313.pyc"
+            pycache = root / "usr/lib/panasms/management/__pycache__/operator.cpython-313.pyc"
             pycache.write_text("cache")
             for suffix in ["timer", "service"]:
                 p = root / ("etc/systemd/system/panasms-smart-0123456789abcdef." + suffix)
@@ -262,7 +262,7 @@ class PackagingTest(unittest.TestCase):
                 self.assertEqual(record.exists(), os.geteuid() != 0)
             self.assertTrue(retained_account.is_file())
             self.assertEqual(backup.exists(), os.geteuid() != 0)
-            self.assertEqual(pycache.exists(), os.geteuid() != 0)
+            self.assertEqual(pycache.read_text(), "cache")
             self.assertEqual(runtime.exists(), os.geteuid() != 0)
             self.assertEqual(preserved_runtime.read_text(), "keep")
             subprocess.run([str(fixture.bin / "sh"), str(path), "purge"], env=env, check=True, capture_output=True)

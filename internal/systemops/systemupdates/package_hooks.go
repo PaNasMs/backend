@@ -175,6 +175,9 @@ func (s *service) configureHook(ctx context.Context) error {
 	if e != nil {
 		return e
 	}
+	if e = s.cleanRetiredBytecode(false); e != nil {
+		return e
+	}
 	if e = s.putJSON(compatMarker, packageMarker{1, ver, files, true}); e != nil {
 		return e
 	}
@@ -373,6 +376,9 @@ func PackageHook(ctx context.Context, args []string) error {
 	if len(args) == 2 {
 		switch args[0] {
 		case "purge-finish":
+			if err := s.cleanRetiredBytecode(true); err != nil {
+				return err
+			}
 			return s.finishPurge(args[1])
 		case "purge-check":
 			ids, err := s.purgeModuleIDs()

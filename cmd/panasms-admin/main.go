@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"os/signal"
+	"syscall"
 
 	"panasms.local/backend/internal/systemops/systemupdates"
 )
@@ -17,7 +19,9 @@ func run(args []string) error {
 		case "maintenance":
 			return systemupdates.Maintenance(context.Background(), args[1:])
 		case "tls":
-			if err := systemupdates.TLS(context.Background(), args[1:]); err != nil {
+			ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+			defer stop()
+			if err := systemupdates.TLS(ctx, args[1:]); err != nil {
 				return err
 			}
 			protocol := "http"

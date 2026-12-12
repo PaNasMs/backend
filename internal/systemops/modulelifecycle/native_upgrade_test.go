@@ -98,3 +98,48 @@ func TestUpgradeChecksInstalledModulesAndMigratesOnlyOwnedUnitLine(t *testing.T)
 		t.Fatal("foreign command overwritten")
 	}
 }
+
+func TestNativeUpgradeLogicalUnitHooks(t *testing.T) {
+	s := fixtureLifecycle(t)
+	dir, err := trustedDirectory(s.units, s.owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer dir.Close()
+	const id = "python-tools"
+	native := "ExecStart=" + filepath.Join(s.root, id, "bin/server")
+	const pre = "ExecStartPre = /usr/bin/env \\\r\n"
+	for _, tc := range []struct {
+		name, body     string
+		dropin, reject bool
+	}{
+		{"operator-settings", "# preamble\r\n[Service]\r\n" + oldModulePythonPath + "\r\n" + native + "\r\nExecReload=/opt/python-tools/bin/reload --name python-assets\r\n# no trailing newline", false, false},
+		{"env-launcher-after-comments", "[Service]\r\n" + pre + "  # comment ending in \\\r\n ; second comment\r\n \"python3.11\" --version", true, true},
+		{"legacy-path-after-continuation", "[Service]\nExecStop=/bin/test -e \\\n /usr/lib/panasms/management/old.py", true, true},
+		{"blank-ends-continuation", "[Service]\n" + pre + "  \r\nExecStop=/opt/python/bin/stop", true, false},
+		{"command-after-blank", "[Service]\n" + pre + "\nExecStop=-/usr/bin/python3 -V", true, true},
+		{"even-backslashes-end-assignment", "[Service]\nDescription=escaped\\\\\nExecReload=/usr/bin/python2 -V", true, true},
+		{"pending-at-eof", "[Service]\nExecReload=/usr/bin/python3 \\", true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(s.units, tc.name)
+			if err := os.WriteFile(path, []byte(tc.body), 0644); err != nil {
+				t.Fatal(err)
+			}
+			for _, apply := range []bool{false, true} {
+				err := s.migrateUnitFile(dir, tc.name, id, tc.dropin, apply)
+				if (err != nil) != tc.reject {
+					t.Fatalf("apply=%t: %v", apply, err)
+				}
+				want := tc.body
+				if apply && !tc.reject && !tc.dropin {
+					want = strings.ReplaceAll(want, oldModulePythonPath+"\r\n", "")
+				}
+				raw, err := os.ReadFile(path)
+				if err != nil || string(raw) != want {
+					t.Fatalf("unexpected unit bytes: %q, %v", raw, err)
+				}
+			}
+		})
+	}
+}

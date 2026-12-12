@@ -180,7 +180,7 @@ class PackagingTest(unittest.TestCase):
         end = script.index(" # END embedded purge verifier", start)
         registry = fixture.root / "var/lib/panasms-modules/registry.json"
         ids = " ".join(json.loads(registry.read_text())) if registry.is_file() else ""
-        return fixture.rebase(script[:start] + f" {verifier}\n module_ids={shlex.quote(ids)}\n" + script[end:])
+        return fixture.rebase(script[:start] + f" finish_purge() {{ true; }}\n {verifier}\n module_ids={shlex.quote(ids)}\n" + script[end:])
 
     def test_purge_verifier_failure_precedes_cleanup(self):
         with tempfile.TemporaryDirectory() as folder:

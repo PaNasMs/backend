@@ -34,6 +34,11 @@ func (s *service) prepareHook(ctx context.Context, mode, old, target string) err
 	if mode != "install" && mode != "upgrade" {
 		return nil
 	}
+	if _, err := os.Lstat(s.path(purgeProgressPath)); err == nil {
+		return reject("Complete the interrupted package purge before installation")
+	} else if !os.IsNotExist(err) {
+		return err
+	}
 	if mode == "upgrade" || old != "" {
 		if e := s.requireMaintenance(); e != nil {
 			return e

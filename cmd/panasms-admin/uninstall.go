@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 )
 
 var errRetained = errors.New("Unmanaged files remain")
@@ -91,7 +92,7 @@ func uninstall(args []string) error {
 		return err
 	}
 	if mode == "--remove" {
-		fmt.Println("Panel configuration, databases and the module registry are kept for a later reinstall.")
+		fmt.Println("Panel configuration, databases and the module registry are kept for a later reinstall. To purge them later, run sudo apt-get purge panasms-prototype.")
 		return nil
 	}
 	for _, dir := range []string{"/etc/panasms", "/var/lib/panasms", "/var/lib/panasms-agent"} {
@@ -143,12 +144,36 @@ func uninstall(args []string) error {
 			}
 		}
 	}
-	installer := "/var/lib/panasms-installer"
-	for _, path := range []string{filepath.Join(installer, "created-user"), filepath.Join(installer, "generated-files"), filepath.Join(installer, "hardware.json"), installer} {
-		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
-			return err
-		}
+	if err := cleanInstaller("/var/lib/panasms-installer"); err != nil {
+		return err
 	}
 	fmt.Println("PaNasMs purge complete. System journal entries remain under the OS retention policy.")
 	return nil
+}
+
+func cleanInstaller(installer string) error {
+	for _, name := range []string{"created-user", "generated-files", "hardware.json"} {
+		path := filepath.Join(installer, name)
+		info, err := os.Lstat(path)
+		if os.IsNotExist(err) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if !info.Mode().IsRegular() {
+			return fmt.Errorf("%w: %s", errRetained, path)
+		}
+		if err := syscall.Unlink(path); err != nil && !os.IsNotExist(err) {
+			return err
+		}
+	}
+	err := syscall.Rmdir(installer)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if errors.Is(err, syscall.ENOTEMPTY) || errors.Is(err, syscall.ENOTDIR) {
+		return fmt.Errorf("%w: %s", errRetained, installer)
+	}
+	return err
 }

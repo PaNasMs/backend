@@ -762,6 +762,9 @@ func TestManualRollbackRefusesMissingSystemDependency(t *testing.T) {
 	backup := backupState{Complete: true, Folder: folder, PairHash: strings.Repeat("f", 64), Packages: []string{path}}
 	run := s.run
 	s.run = func(ctx context.Context, args []string, options commandOptions) ([]byte, error) {
+		if args[0] == "dpkg-deb" {
+			return []byte(core), nil
+		}
 		if args[0] == "apt-get" {
 			if !reflect.DeepEqual(args, []string{"apt-get", "--simulate", "--no-remove", "install", path}) {
 				t.Fatalf("unexpected rollback simulation: %v", args)
@@ -776,5 +779,33 @@ func TestManualRollbackRefusesMissingSystemDependency(t *testing.T) {
 	}
 	if _, err := os.Stat(s.path(sharingGuard)); !os.IsNotExist(err) {
 		t.Fatal("rollback guard changed during simulation", err)
+	}
+}
+
+func TestRollbackCanReinstallArchivedCoolingPackage(t *testing.T) {
+	s := fixture(t)
+	folder := s.path(updateRoot + "/backups/" + strings.Repeat("c", 32))
+	corePath, coolingPath := filepath.Join(folder, "old-core.deb"), filepath.Join(folder, "old-cooling.deb")
+	b := backupState{Complete: true, Folder: folder, PairHash: strings.Repeat("a", 64), Packages: []string{corePath, coolingPath}}
+	s.run = func(_ context.Context, args []string, _ commandOptions) ([]byte, error) {
+		switch args[0] {
+		case "dpkg-deb":
+			if args[2] == coolingPath {
+				return []byte("panasms-cooling"), nil
+			}
+			return []byte(core), nil
+		case "apt-get":
+			return []byte("Inst panasms-cooling (0.2.39 local)\nInst panasms-prototype (0.2.39 local)\n"), nil
+		default:
+			t.Fatalf("unexpected command: %v", args)
+			return nil, nil
+		}
+	}
+	if err := s.rollbackDependencies(context.Background(), b); err != nil {
+		t.Fatal(err)
+	}
+	b.Packages = []string{corePath}
+	if err := s.rollbackDependencies(context.Background(), b); err == nil {
+		t.Fatal("accepted cooling outside the archive")
 	}
 }

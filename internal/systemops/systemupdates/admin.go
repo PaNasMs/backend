@@ -96,7 +96,11 @@ func (s *service) changeTLS(ctx context.Context, args []string) error {
 		info os.FileInfo
 	}
 	var previous []backup
-	for _, name := range []string{"tls.crt", "tls.key", "https.enabled"} {
+	names := []string{"https.enabled"}
+	if args[0] == "enable" {
+		names = []string{"tls.crt", "tls.key", "https.enabled"}
+	}
+	for _, name := range names {
 		path := filepath.Join(dir, name)
 		info, err := os.Lstat(path)
 		if os.IsNotExist(err) {
@@ -115,7 +119,8 @@ func (s *service) changeTLS(ctx context.Context, args []string) error {
 		}
 		previous = append(previous, backup{path, data, info})
 	}
-	restart := func() error {
+	marker := previous[len(previous)-1]
+	restart := func(ctx context.Context) error {
 		_, err := s.run(ctx, []string{"systemctl", "restart", "panasms-core"}, commandOptions{})
 		return err
 	}
@@ -127,15 +132,15 @@ func (s *service) changeTLS(ctx context.Context, args []string) error {
 			if err := s.writeOwned(previous[1].path, key, 0640, 0, gid); err != nil {
 				return err
 			}
-			if previous[2].info == nil {
-				if err := s.writeFile(previous[2].path, nil, 0644); err != nil {
+			if marker.info == nil {
+				if err := s.writeFile(marker.path, nil, 0644); err != nil {
 					return err
 				}
 			}
-		} else if err := os.Remove(previous[2].path); err != nil && !os.IsNotExist(err) {
+		} else if err := os.Remove(marker.path); err != nil && !os.IsNotExist(err) {
 			return err
 		}
-		if err := restart(); err != nil {
+		if err := restart(ctx); err != nil {
 			return err
 		}
 		return s.healthy(ctx)
@@ -153,7 +158,9 @@ func (s *service) changeTLS(ctx context.Context, args []string) error {
 		st := old.info.Sys().(*syscall.Stat_t)
 		err = errors.Join(err, s.writeOwned(old.path, old.data, old.info.Mode().Perm(), int(st.Uid), int(st.Gid)))
 	}
-	return errors.Join(err, restart())
+	cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 90*time.Second)
+	defer cancel()
+	return errors.Join(err, restart(cleanup))
 }
 
 func (s *service) certificate(ctx context.Context, dir string, args []string) ([]byte, []byte, error) {

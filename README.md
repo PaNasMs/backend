@@ -48,7 +48,7 @@ systemd. The Go store packages own SQLite schema creation and migrations. There 
 ## Build and test
 
 You need Linux, Go 1.26 or newer, Python 3, a C compiler and PAM development headers
-(`libpam0g-dev` on Debian). PAM and SQLite require cgo. The Python tests also need
+(`libpam0g-dev` on Debian). PAM and SQLite require cgo. The purge tests use GNU findutils. The Python tests also need
 `python3-pil`, `python3-yaml` and `python3-jsonschema`, and a checkout of
 [module-files](https://github.com/PaNasMs/module-files) at `../modules/files`, because
 `tests/filesystem_health_test.py` imports its backend. CI uses the same layout.
@@ -475,7 +475,9 @@ package and its configured files. A pristine fresh installation uses a separate 
 skipping the compatibility update is refused. Activation commits a version- and nonce-bound receipt
 before ordinary sharing operations are enabled.
 
-After a non-purge removal, reinstalling retained sharing configuration requires a completed
+After `panasms-uninstall --remove`, run `sudo apt-get purge panasms-prototype` to purge the retained settings later.
+
+Reinstalling retained sharing configuration requires a completed
 compatibility configuration and exclusive maintenance. Because removal also removes
 `panasms-maintenance`, use the system lock directly for this case:
 

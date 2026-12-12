@@ -140,8 +140,11 @@ func TestPackagePrepareChecksAttestationAndNativeWitness(t *testing.T) {
 	if !v.Source.Native || v.Target != "0.2.40" || !transactionID.MatchString(v.Nonce) {
 		t.Fatal(v)
 	}
+	if err := s.removeRecord(activationFiles[1]); err != nil {
+		t.Fatal(err)
+	}
 	put(t, s, legacyHelper, []byte("tampered"))
-	if e = s.prepareUpgrade(context.Background(), "0.2.41"); e == nil {
-		t.Fatal("accepted altered compatibility owner")
+	if e = s.prepareUpgrade(context.Background(), "0.2.41"); e == nil || e.Error() != "Sharing compatibility preparation changed" {
+		t.Fatalf("expected a compatibility digest mismatch, got %v", e)
 	}
 }

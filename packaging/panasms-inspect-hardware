@@ -1,2 +1,2 @@
 #!/bin/sh
-exec /usr/lib/panasms/panasms-admin inspect-hardware "$@"
+exec /usr/lib/panasms/panasms-admin inspect-hardware

@@ -236,13 +236,26 @@ func (s *service) validateBackup(b backupState) error {
 	}
 	return nil
 }
+
 // A retained package may depend on system packages removed since the update.
 // Check before stopping services or writing a restore guard for a new rollback.
 func (s *service) rollbackDependencies(ctx context.Context, b backupState) error {
 	if err := s.validateBackup(b); err != nil {
 		return err
 	}
-	return s.aptPlan(ctx, b.Packages)
+	allowed := make(map[string]string, len(b.Packages))
+	for _, path := range b.Packages {
+		raw, err := s.run(ctx, []string{"dpkg-deb", "-f", path, "Package"}, commandOptions{})
+		if err != nil {
+			return err
+		}
+		name := strings.TrimSpace(string(raw))
+		if !slices.Contains(packages, name) || allowed[name] != "" {
+			return reject("Invalid managed package in rollback backup")
+		}
+		allowed[name] = path
+	}
+	return s.aptPlan(ctx, b.Packages, allowed)
 }
 
 func (s *service) backup(ctx context.Context, units []string) error {

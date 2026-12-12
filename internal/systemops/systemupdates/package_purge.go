@@ -56,6 +56,49 @@ func (s *service) checkRemovalTransactions() error {
 	return nil
 }
 
+const purgeProgressPath = installerRoot + "/purge-in-progress-v1.json"
+
+type purgeProgress struct {
+	Schema  int               `json:"schema"`
+	Version string            `json:"version"`
+	Files   map[string]string `json:"files"`
+}
+
+// Record fingerprints, including ownership and mode, for the validated setup.
+// Missing entries can only disappear during cleanup; new or altered entries
+// must be reconciled before resuming the purge.
+func (s *service) purgeEvidence() (map[string]string, error) {
+	paths := []string{compatMarker, activationFiles[0], installerRoot + "/smb.conf.before-sharing", installerRoot + "/generated-files", installerRoot + "/hardware.json", installerRoot + "/created-user", "/var/lib/panasms-modules/registry.json"}
+	files := make(map[string]string, len(paths)+len(sharingFiles))
+	for _, path := range append(paths, sharingFiles...) {
+		item, err := s.snapshot(path)
+		if err != nil {
+			return nil, err
+		}
+		files[path] = ""
+		if item.Exists {
+			raw, err := json.Marshal(item)
+			if err != nil {
+				return nil, err
+			}
+			files[path] = hash(raw)
+		}
+	}
+	return files, nil
+}
+
+func (s *service) readPurgeProgress(version string) (*purgeProgress, error) {
+	item, err := s.snapshot(purgeProgressPath)
+	if err != nil || !item.Exists {
+		return nil, err
+	}
+	var record purgeProgress
+	if item.Mode != 0600 || decodePackageMetadata(item.Data, &record) != nil || record.Schema != 1 || record.Version != version || !digestPattern.MatchString(record.Files[compatMarker]) || !digestPattern.MatchString(record.Files[activationFiles[0]]) {
+		return nil, reject("Invalid or unrelated purge progress record")
+	}
+	return &record, nil
+}
+
 func (s *service) checkPurge(version string) error {
 	if err := s.checkPurgeMounts(); err != nil {
 		return err
@@ -71,6 +114,8 @@ func (s *service) checkPurge(version string) error {
 	for _, entry := range entries {
 		path := installerRoot + "/" + entry.Name()
 		switch path {
+		case purgeProgressPath:
+			continue
 		case installerRoot + "/smb.conf.before-sharing", installerRoot + "/created-user", installerRoot + "/generated-files", installerRoot + "/hardware.json", compatMarker, activationFiles[0]:
 		default:
 			return fmt.Errorf("resolve retained installer evidence before purge: %s", path)
@@ -108,6 +153,26 @@ func (s *service) checkPurge(version string) error {
 			return err
 		}
 	}
+	record, err := s.readPurgeProgress(version)
+	if err != nil {
+		return err
+	}
+	if record != nil {
+		current, err := s.purgeEvidence()
+		if err != nil {
+			return err
+		}
+		if len(record.Files) != len(current) {
+			return reject("Invalid purge progress evidence")
+		}
+		for path, now := range current {
+			was, ok := record.Files[path]
+			if !ok || was != "" && !digestPattern.MatchString(was) || now != "" && now != was {
+				return fmt.Errorf("evidence changed during purge: %s", path)
+			}
+		}
+		return nil
+	}
 	if !hasSetup {
 		return nil
 	}
@@ -126,7 +191,36 @@ func (s *service) checkPurge(version string) error {
 	if !item.Exists || item.Mode != 0600 || decodePackageMetadata(item.Data, &receipt) != nil || receipt.Schema != 1 || receipt.Version != version || !transactionID.MatchString(receipt.Nonce) || !validActivationSource(receipt.Source) {
 		return fmt.Errorf("recover invalid sharing activation before purge: %s", filepath.Base(activationFiles[0]))
 	}
-	return nil
+	files, err := s.purgeEvidence()
+	if err != nil {
+		return err
+	}
+	return s.putJSON(purgeProgressPath, purgeProgress{1, version, files})
+}
+
+func (s *service) finishPurge(version string) error {
+	record, err := s.readPurgeProgress(version)
+	if err != nil || record == nil {
+		return err
+	}
+	if err := s.checkPurge(version); err != nil {
+		return err
+	}
+	for _, path := range []string{compatMarker, activationFiles[0], installerRoot + "/smb.conf.before-sharing", installerRoot + "/generated-files", installerRoot + "/hardware.json", sharingFiles[0], "/var/lib/panasms-modules/registry.json"} {
+		if _, err := os.Lstat(s.path(path)); err == nil {
+			return fmt.Errorf("purge has not removed %s", path)
+		} else if !os.IsNotExist(err) {
+			return err
+		}
+	}
+	// Flush removal of the evidence before dropping the retry authorization,
+	// including when /etc/panasms and the modules directory were removed.
+	for _, path := range []string{"/etc/panasms", "/etc", "/var/lib/panasms-modules", "/var/lib", installerRoot} {
+		if err := syncDir(s.path(path)); err != nil && !os.IsNotExist(err) {
+			return err
+		}
+	}
+	return s.removeRecord(purgeProgressPath)
 }
 
 // List only registered module payloads. Extra top-level entries and publisher

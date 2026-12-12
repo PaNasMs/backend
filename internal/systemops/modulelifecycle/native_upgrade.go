@@ -6,8 +6,10 @@ import (
 	"debug/elf"
 	"encoding/hex"
 	"fmt"
+	"iter"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 )
@@ -92,6 +94,43 @@ func requireNativeServer(id string, raw []byte) error {
 	return nil
 }
 
+// systemd ignores comment lines inside continuations. A blank physical line,
+// in contrast, completes the pending assignment. Keep the physical indices so
+// migration can remove an owned line without serializing operator's settings.
+func unitAssignments(lines []string) iter.Seq2[int, string] {
+	return func(yield func(int, string) bool) {
+		var pending strings.Builder
+		for i, physical := range lines {
+			line := strings.TrimRight(physical, "\r\n")
+			if i == 0 {
+				line = strings.TrimPrefix(line, "\uFEFF")
+			}
+			trimmed := strings.TrimLeft(line, " \t")
+			if strings.HasPrefix(trimmed, "#") || strings.HasPrefix(trimmed, ";") {
+				continue
+			}
+			slashes := len(line) - len(strings.TrimRight(line, `\`))
+			if slashes%2 == 1 {
+				pending.WriteString(line[:len(line)-1])
+				pending.WriteByte(' ')
+				continue
+			}
+			pending.WriteString(line)
+			if !yield(i, strings.TrimSpace(pending.String())) {
+				return
+			}
+			pending.Reset()
+		}
+		if pending.Len() != 0 {
+			yield(len(lines)-1, strings.TrimSpace(pending.String()))
+		}
+	}
+}
+
+// Match an interpreter word (including a versioned or absolute launcher),
+// without treating module IDs and directory names as interpreters.
+var pythonLauncher = regexp.MustCompile(`(^|[\s'"])[-+!:@|]*(?:[^\s'"]*/)?python(?:[23](?:[.][0-9]+)*)?($|[\s'"])`)
+
 // Remove only the environment line owned by old package templates. An unknown
 // launch command must be inspected before dropping the interpreter.
 func (s lifecycle) migrateUnitFile(dir *os.File, name, id string, dropin, apply bool) error {
@@ -99,42 +138,41 @@ func (s lifecycle) migrateUnitFile(dir *os.File, name, id string, dropin, apply 
 	if err != nil {
 		return err
 	}
-	lines := strings.Split(string(raw), "\n")
-	keep := make([]string, 0, len(lines))
+	lines := strings.SplitAfter(string(raw), "\n")
 	service, found, changed := false, false, false
-	for _, line := range lines {
-		field := strings.TrimSpace(line)
+	for i, field := range unitAssignments(lines) {
 		if strings.HasPrefix(field, "[") {
 			service = field == "[Service]"
 		}
 		if service {
-			if field == oldModulePythonPath && !dropin {
+			if !dropin && field == oldModulePythonPath && strings.TrimSpace(lines[i]) == oldModulePythonPath {
+				lines[i] = ""
 				changed = true
 				continue
 			}
-			if strings.HasPrefix(field, "ExecStart=") {
-				value := strings.TrimSpace(strings.TrimPrefix(field, "ExecStart="))
+			key, value, _ := strings.Cut(field, "=")
+			key, value = strings.TrimSpace(key), strings.TrimSpace(value)
+			if key == "ExecStart" {
 				if value != filepath.Join(s.root, id, "bin/server") && !(dropin && value == "") {
 					return reject("Review the module service command before updating: " + name)
 				}
 				if value != "" {
 					found = true
 				}
+				continue
 			}
-			key, value, _ := strings.Cut(field, "=")
 			oldManagement := strings.Contains(value, "/usr/lib/panasms/management")
-			if strings.HasPrefix(key, "Exec") && (strings.Contains(value, "python") || oldManagement) ||
+			if strings.HasPrefix(key, "Exec") && (pythonLauncher.MatchString(value) || oldManagement) ||
 				key == "Environment" && oldManagement {
 				return reject("Review the module service hook before updating: " + name)
 			}
 		}
-		keep = append(keep, line)
 	}
 	if !dropin && !found {
 		return reject("Missing native module service command: " + name)
 	}
 	if changed && apply {
-		return atomicAt(dir, name, []byte(strings.Join(keep, "\n")), st.Mode&0777, s.owner)
+		return atomicAt(dir, name, []byte(strings.Join(lines, "")), st.Mode&0777, s.owner)
 	}
 	return nil
 }

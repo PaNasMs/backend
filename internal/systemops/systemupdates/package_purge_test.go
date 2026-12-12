@@ -61,3 +61,60 @@ func TestPurgeRequiresCompleteMatchingEvidence(t *testing.T) {
 		})
 	}
 }
+
+func TestPurgeResumesAfterDeletingReceipts(t *testing.T) {
+	s := fixture(t)
+	const version = "0.2.39"
+	files := map[string]string{}
+	for _, name := range evidencePaths(true) {
+		files[name] = strings.Repeat("a", 64)
+	}
+	if err := s.putJSON(compatMarker, packageMarker{1, version, files, true}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.putJSON(activationFiles[0], activationReceipt{1, version, strings.Repeat("d", 32), activationSource{Fresh: true}}); err != nil {
+		t.Fatal(err)
+	}
+	put(t, s, sharingFiles[0], []byte("existing policy"))
+	if err := s.checkPurge(version); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{compatMarker, activationFiles[0]} {
+		if err := s.removeRecord(path); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.checkPurge(version); err != nil {
+			t.Fatalf("resume after %s: %v", path, err)
+		}
+	}
+	if err := s.finishPurge(version); err == nil {
+		t.Fatal("discarded evidence before removing the policy")
+	}
+	put(t, s, sharingFiles[0], []byte("operator policy"))
+	if err := s.checkPurge(version); err == nil {
+		t.Fatal("authorized changed policy")
+	}
+	item, err := s.snapshot(sharingFiles[0])
+	if err != nil || string(item.Data) != "operator policy" {
+		t.Fatal("changed operator policy", err)
+	}
+	put(t, s, sharingFiles[0], []byte("existing policy"))
+	if err := s.checkPurge(version); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.removeRecord(sharingFiles[0]); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.finishPurge(version); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(s.path(purgeProgressPath)); !os.IsNotExist(err) {
+		t.Fatal("purge evidence remained", err)
+	}
+	if err := s.checkPurge(version); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.finishPurge(version); err != nil {
+		t.Fatal(err)
+	}
+}

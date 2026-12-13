@@ -27,6 +27,7 @@ var Actions = map[string]bool{
 	"service.enable":           true,
 	"service.disable":          true,
 	"updates.refresh":          true,
+	"updates.policy":           true,
 	"updates.install":          true,
 	"updates.repair":           true,
 }
@@ -67,6 +68,18 @@ func Plan(ctx context.Context, action string, params map[string]any) (json.RawMe
 		}
 		state = string(out)
 		details = []any{target, strings.SplitN(action, ".", 2)[1]}
+	case action == "updates.policy":
+		value, err := policyValue(params)
+		if err != nil {
+			return nil, err
+		}
+		old, err := schedule()
+		if err != nil {
+			return nil, err
+		}
+		target = value
+		state = old
+		details = []any{old + " → " + value}
 	case action == "updates.repair":
 		target = "OS UPDATE"
 		out, err := systemops.Command(ctx, []string{"dpkg", "--audit"}, systemops.CommandOptions{Timeout: 20 * time.Second})
@@ -150,6 +163,14 @@ func Execute(ctx context.Context, action string, params map[string]any, r *syste
 		}
 		return marshal(map[string]any{"message": string(out)})
 
+	case action == "updates.policy":
+		value, err := policyValue(params)
+		if err != nil {
+			return nil, err
+		}
+		if err = systemops.AtomicWrite(policyPath, value+"\n", 0600); err != nil {
+			return nil, err
+		}
 	case action == "updates.repair":
 		if _, err := systemops.Command(ctx, []string{"dpkg", "--configure", "-a", "--force-confold"}, systemops.CommandOptions{Timeout: 86400 * time.Second, Operation: true, Reporter: r}); err != nil {
 			return nil, err
@@ -162,7 +183,7 @@ func Execute(ctx context.Context, action string, params map[string]any, r *syste
 			return nil, reject("Some packages still require repair; inspect the system journal")
 		}
 	case action == "updates.refresh":
-		if _, err := systemops.Command(ctx, []string{"apt-get", "update"}, systemops.CommandOptions{Timeout: 1800 * time.Second, Operation: true, Reporter: r}); err != nil {
+		if _, err := systemops.Command(ctx, []string{"apt-get", "--error-on=any", "update"}, systemops.CommandOptions{Timeout: 1800 * time.Second, Operation: true, Reporter: r}); err != nil {
 			return nil, err
 		}
 	case action == "updates.install":

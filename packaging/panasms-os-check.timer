@@ -1,0 +1,8 @@
+[Unit]
+Description=Check the OS package refresh schedule
+
+[Timer]
+OnCalendar=hourly
+
+[Install]
+WantedBy=timers.target

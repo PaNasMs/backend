@@ -78,7 +78,7 @@ case "${1:-}" in
   systemctl enable panasms-raid-recovery.service
   systemctl enable --now panasms-raid-downgrade.timer
   systemctl enable panasms-update-recover.service
-  systemctl enable --now panasms-update-check.timer
+  systemctl enable --now panasms-update-check.timer panasms-os-check.timer
   if [ "$sharing_rollback" = 0 ] && { [ -z "${2:-}" ] || [ -f /var/lib/panasms-installer/sharing-package-install ]; }; then
    systemctl enable --now panasms-sharing.timer
   else

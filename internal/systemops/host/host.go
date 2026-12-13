@@ -234,8 +234,20 @@ func updatesQuery(ctx context.Context) (json.RawMessage, error) {
 	if err != nil {
 		return nil, err
 	}
+	sched, err := schedule()
+	if err != nil {
+		return nil, err
+	}
+	count := 0
+	for _, d := range details {
+		sec := d["action"] == "install" && securityOrigin.MatchString(toString(d["source"]))
+		d["security"] = sec
+		if sec {
+			count++
+		}
+	}
 	return marshal(map[string]any{
-		"packages":       packages,
+		"schedule": sched, "securityCount": count, "packages": packages,
 		"packageDetails": details,
 		"rebootRequired": rebootRequired(),
 	})

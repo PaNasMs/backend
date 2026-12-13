@@ -163,6 +163,7 @@ var actionModules = map[string]impl{
 	"system.hostname":           goNative,
 	"system.web-port":           goNative,
 	"updates.install":           goNative,
+	"updates.policy":            goNative,
 	"updates.refresh":           goNative,
 	"updates.repair":            goNative,
 	"user.create":               goNative,

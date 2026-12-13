@@ -301,6 +301,14 @@ func recoverOperation(ctx context.Context, req *systemops.Request) (json.RawMess
 		if req.Action == "user.password" {
 			message = "A password change cannot be verified from stored credentials. Sign in or set a new password through Users."
 		}
+	case req.Action == "system.timezone", req.Action == "system.ntp", req.Action == "system.clock", req.Action == "system.ssh", req.Action == "system.renew-certificate":
+		route = "/settings/general"
+		raw, err := host.Query(ctx, "machine-settings", "")
+		if err != nil {
+			return nil, err
+		}
+		add("System settings", raw)
+		message = "Review the current settings before applying another change."
 	case req.Action == "system.hostname":
 		route = "/settings/general"
 		if err := hostname.Default().Recover(); err != nil {

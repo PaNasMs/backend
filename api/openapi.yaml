@@ -734,7 +734,7 @@ paths:
           type: string
         description: 'Core views: job, jobs, accounts, account-details, account-sessions,
           homes, homes-check, sharing, share-folders, home-folders, data-folders, mount-folders, modules,
-          module-sources, module-catalog, hostname, web-access, system-updates, network, storage-options,
+          module-sources, module-catalog, hostname, web-access, machine-settings, system-updates, network, storage-options,
           raid-candidates, smart, services, journal, updates, nfs, power. Additional
           module queries require an enabled module.'
       - in: query
@@ -3704,6 +3704,28 @@ components:
             state: {type: string, enum: [ready, unavailable]}
             port: {type: integer}
             scheme: {type: string, enum: [http, https]}
+        machine-settings:
+          type: object
+          required: [now, zone, zones, ntp, canNtp, synced, ssh, boot, socket, certificate]
+          properties:
+            now: {type: string}
+            zone: {type: string}
+            zones: {type: array, items: {type: string}}
+            ntp: {type: boolean}
+            canNtp: {type: boolean}
+            synced: {type: boolean}
+            ssh: {type: string}
+            boot: {type: string}
+            socket: {type: boolean}
+            certificate:
+              type: object
+              required: [enabled, renewable, subject, expires, fingerprint]
+              properties:
+                enabled: {type: boolean}
+                renewable: {type: boolean}
+                subject: {type: string}
+                expires: {type: string}
+                fingerprint: {type: string}
         web-access:
           $ref: '#/components/schemas/WebAccess'
         system-updates:

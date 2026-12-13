@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/tls"
 	"flag"
 	"log"
 	"net"
@@ -11,6 +12,7 @@ import (
 	"panasms.local/backend/internal/api"
 	"panasms.local/backend/internal/auth"
 	"panasms.local/backend/internal/store"
+	"sync"
 	"syscall"
 	"time"
 )
@@ -60,7 +62,25 @@ func main() {
 	}()
 	log.Printf("PaNasMs core listening on %s (TLS=%t)", *addr, secure)
 	if secure {
-		err = srv.ListenAndServeTLS(*cert, *key)
+		pair, loadErr := tls.LoadX509KeyPair(*cert, *key)
+		if loadErr != nil {
+			log.Fatal(loadErr)
+		}
+		var lock sync.Mutex
+		var loaded os.FileInfo
+		current := &pair
+		srv.TLSConfig = &tls.Config{GetCertificate: func(*tls.ClientHelloInfo) (*tls.Certificate, error) {
+			lock.Lock()
+			defer lock.Unlock()
+			if info, e := os.Stat(*cert); e == nil && (loaded == nil || !os.SameFile(info, loaded)) {
+				if next, e := tls.LoadX509KeyPair(*cert, *key); e == nil {
+					current = &next
+					loaded = info
+				}
+			}
+			return current, nil
+		}}
+		err = srv.ListenAndServeTLS("", "")
 	} else {
 		err = srv.ListenAndServe()
 	}

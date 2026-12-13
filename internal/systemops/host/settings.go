@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"panasms.local/backend/internal/systemops"
+	"panasms.local/backend/internal/systemops/networknative"
 	"panasms.local/backend/internal/systemops/systemupdates"
 )
 
@@ -116,6 +117,13 @@ func (s machineSettings) command(action string, params map[string]any) ([]string
 }
 
 func configure(ctx context.Context, action string, p map[string]any, r *systemops.Reporter, execute bool, run settingsCommand) (json.RawMessage, error) {
+	if action == "system.clock" || action == "system.ntp" {
+		unlock, err := networknative.GuardClock()
+		if err != nil {
+			return nil, err
+		}
+		defer unlock()
+	}
 	s, err := readSettings(ctx, run)
 	if err != nil {
 		return nil, err
@@ -141,6 +149,15 @@ func configure(ctx context.Context, action string, p map[string]any, r *systemop
 	}
 	if err != nil {
 		return nil, err
+	}
+	if action == "system.ssh" {
+		next, err := readSettings(ctx, run)
+		if err != nil {
+			return nil, err
+		}
+		if next.Socket || !(args[1] == "start" && next.SSH == "active" || args[1] == "stop" && next.SSH == "inactive" || args[1] == "enable" && next.Boot == "enabled" || args[1] == "disable" && next.Boot == "disabled") {
+			return nil, reject("SSH did not reach the requested state")
+		}
 	}
 	return marshal(map[string]any{"message": "System setting applied"})
 }

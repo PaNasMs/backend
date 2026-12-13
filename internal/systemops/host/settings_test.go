@@ -51,4 +51,14 @@ func TestAdministrationPlan(t *testing.T) {
 	if _, err := configure(context.Background(), "system.timezone", p, nil, true, run); err == nil || writes != 1 {
 		t.Fatal(err, writes)
 	}
+
+	noStart := func(ctx context.Context, args []string, o systemops.CommandOptions) ([]byte, error) {
+		if o.Operation {
+			return nil, nil
+		}
+		return run(ctx, args, o)
+	}
+	if _, err := configure(context.Background(), "system.ssh", map[string]any{"value": "start"}, nil, true, noStart); err == nil {
+		t.Fatal("skipped SSH start reported success")
+	}
 }

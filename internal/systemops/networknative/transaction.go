@@ -295,3 +295,20 @@ func initializeWifi(groups []Group, first bool) error {
 	}
 	return nil
 }
+
+// GuardClock holds the network lock until the clock change finishes.
+func GuardClock() (func(), error) {
+	unlock, err := networkd.Lock()
+	if err != nil {
+		return nil, err
+	}
+	t, err := loadTransaction()
+	if err == nil && activeTransaction(t) {
+		err = fmt.Errorf("Confirm or roll back the pending network change first")
+	}
+	if err != nil {
+		unlock()
+		return nil, err
+	}
+	return unlock, nil
+}

@@ -2818,6 +2818,8 @@ components:
     PackageUpdates:
       type: object
       properties:
+        schedule: {type: string}
+        securityCount: {type: integer}
         packages:
           type: array
           items:
@@ -2827,6 +2829,7 @@ components:
           items:
             type: object
             properties:
+              security: {type: boolean}
               name:
                 type: string
               installed:

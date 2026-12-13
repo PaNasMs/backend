@@ -59,7 +59,7 @@ case "${1:-}" in failed-upgrade)
   /usr/lib/panasms/panasms-system-helper sharing prepare-downgrade
  fi
  if [ "$1" = remove ]; then
-  systemctl disable --now panasms-update-check.timer panasms-update-recover.service || true
+  systemctl disable --now panasms-update-check.timer panasms-os-check.timer panasms-update-recover.service || true
   systemctl disable panasms-sharing.timer || true
   /usr/lib/panasms/panasms-system-helper sharing remove
   /usr/lib/panasms/panasms-system-helper sharing uninstall

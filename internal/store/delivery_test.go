@@ -220,3 +220,37 @@ func TestCategoryChangePreservesOtherRetries(t *testing.T) {
 		}
 	}
 }
+
+func TestPushOwnership(t *testing.T) {
+	s := deliveryStore(t)
+	sub := notify.Subscription{Endpoint: "https://fcm.googleapis.com/test"}
+	id, err := s.SavePush("alice", sub)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.SavePush("alice", sub); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.SavePush("bob", sub); err != ErrSharedPush {
+		t.Fatal(err)
+	}
+	var got notify.Subscription
+	if err = s.PushSubscription("bob", id, &got); err != ErrSharedPush {
+		t.Fatal(err)
+	}
+	if err = s.PushSubscription("alice", id, &got); err != nil || got != sub {
+		t.Fatal(err)
+	}
+	if _, err = s.db.Exec("INSERT INTO notification_devices VALUES('bob',?,0)", id); err != nil {
+		t.Fatal(err)
+	}
+	if err = s.PushSubscription("alice", id, &got); err != ErrSharedPush {
+		t.Fatal("ambiguous device")
+	}
+	if err = s.RemovePush("bob", id); err != nil {
+		t.Fatal(err)
+	}
+	if err = s.PushSubscription("alice", id, &got); err != nil {
+		t.Fatal(err)
+	}
+}

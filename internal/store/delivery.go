@@ -49,7 +49,15 @@ func (s *Store) NotificationSecret(key string, value any) error {
 	}
 	return json.Unmarshal(plain, value)
 }
+
+type secretWriter interface {
+	Exec(string, ...any) (sql.Result, error)
+}
+
 func (s *Store) SaveNotificationSecret(key string, value any) error {
+	return s.saveSecret(s.db, key, value)
+}
+func (s *Store) saveSecret(db secretWriter, key string, value any) error {
 	raw, err := json.Marshal(value)
 	if err != nil {
 		return err
@@ -63,7 +71,7 @@ func (s *Store) SaveNotificationSecret(key string, value any) error {
 		return err
 	}
 	sealed := box.Seal(nonce, nonce, raw, []byte("notifications:"+key))
-	_, err = s.db.Exec("INSERT INTO notification_secrets VALUES(?,?) ON CONFLICT(id) DO UPDATE SET value=excluded.value", key, sealed)
+	_, err = db.Exec("INSERT INTO notification_secrets VALUES(?,?) ON CONFLICT(id) DO UPDATE SET value=excluded.value", key, sealed)
 	return err
 }
 func (s *Store) DeliveryConfig() (notify.Config, error) {
@@ -169,13 +177,47 @@ func (s *Store) Recipients() ([]Recipient, error) {
 	}
 	return result, rows.Err()
 }
+
+var ErrSharedPush = errors.New("delivery.sharedBrowser")
+
+func (s *Store) PushSubscription(user, id string, sub *notify.Subscription) error {
+	var count int
+	if err := s.db.QueryRow("SELECT count(*) FROM notification_devices WHERE id=? AND username=? AND NOT EXISTS (SELECT 1 FROM notification_devices WHERE id=? AND username<>?)", id, user, id, user).Scan(&count); err != nil {
+		return err
+	}
+	if count != 1 {
+		return ErrSharedPush
+	}
+	if err := s.NotificationSecret("push:"+user+":"+id, sub); err != nil {
+		return err
+	}
+	if digest(sub.Endpoint) != id {
+		return ErrSharedPush
+	}
+	return nil
+}
 func (s *Store) SavePush(user string, sub notify.Subscription) (string, error) {
 	id := digest(sub.Endpoint)
-	if err := s.SaveNotificationSecret("push:"+user+":"+id, sub); err != nil {
+	tx, err := s.db.Begin()
+	if err != nil {
 		return "", err
 	}
-	_, err := s.db.Exec("INSERT INTO notification_devices VALUES(?,?,?) ON CONFLICT(username,id) DO UPDATE SET created=excluded.created", user, id, time.Now().Unix())
-	return id, err
+	defer tx.Rollback()
+	result, err := tx.Exec("INSERT INTO notification_devices SELECT ?,?,? WHERE NOT EXISTS (SELECT 1 FROM notification_devices WHERE id=? AND username<>?) ON CONFLICT(username,id) DO UPDATE SET created=excluded.created", user, id, time.Now().Unix(), id, user)
+	if err != nil {
+		return "", err
+	}
+	n, err := result.RowsAffected()
+	if err != nil {
+		return "", err
+	}
+	if n != 1 {
+		return "", ErrSharedPush
+	}
+	if err = s.saveSecret(tx, "push:"+user+":"+id, sub); err != nil {
+		return "", err
+	}
+	return id, tx.Commit()
 }
 func (s *Store) PushDevices(user string) ([]string, error) {
 	rows, err := s.db.Query("SELECT id FROM notification_devices WHERE username=? ORDER BY created DESC", user)

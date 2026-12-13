@@ -154,6 +154,10 @@ func (s *Server) deliveryPush(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	key, err := s.Store.SavePush(id.Username, sub)
+	if errors.Is(err, store.ErrSharedPush) {
+		fail(w, 409, err.Error())
+		return
+	}
 	if err != nil {
 		fail(w, 503, "delivery.unavailable")
 		return
@@ -369,7 +373,7 @@ func (s *Server) deliveryCycle(ctx context.Context) error {
 			var sub notify.Subscription
 			if d.Device == "" {
 				err = errors.New("delivery.notConfigured")
-			} else if err = s.Store.NotificationSecret("push:"+d.User+":"+d.Device, &sub); err == nil {
+			} else if err = s.Store.PushSubscription(d.User, d.Device, &sub); err == nil {
 				err = notify.SendPush(sendCtx, c, sub, m)
 				if errors.Is(err, notify.ErrExpired) {
 					s.Store.RemovePush(d.User, d.Device)
@@ -386,7 +390,7 @@ func (s *Server) deliveryCycle(ctx context.Context) error {
 			if !strings.HasPrefix(reason, "delivery.") {
 				reason = "delivery.unavailable"
 			}
-			if d.Attempts >= 4 || errors.Is(err, notify.ErrExpired) || reason == "delivery.notConfigured" {
+			if d.Attempts >= 4 || errors.Is(err, store.ErrSharedPush) || errors.Is(err, notify.ErrExpired) || reason == "delivery.notConfigured" {
 				status = "failed"
 			}
 		}

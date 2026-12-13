@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"panasms.local/backend/internal/notify"
+	"reflect"
+	"slices"
 	"time"
 )
 
@@ -96,9 +98,50 @@ func (s *Store) SaveRecipient(r Recipient) error {
 		return err
 	}
 	defer tx.Rollback()
+	var prior string
+	var old notify.Preferences
+	err = tx.QueryRow("SELECT value FROM notification_recipients WHERE username=? AND uid=? AND principal=?", r.Username, r.UID, r.Principal).Scan(&prior)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	filtersOnly := err == nil && json.Unmarshal([]byte(prior), &old) == nil && !slices.Equal(old.Muted, r.Preferences.Muted)
+	old.Muted = r.Preferences.Muted
+	filtersOnly = filtersOnly && reflect.DeepEqual(old, r.Preferences)
 	_, err = tx.Exec("INSERT INTO notification_recipients VALUES(?,?,?,?,?) ON CONFLICT(username) DO UPDATE SET uid=excluded.uid,principal=excluded.principal,since=excluded.since,value=excluded.value", r.Username, r.UID, r.Principal, time.Now().Unix(), raw)
 	if err != nil {
 		return err
+	}
+	if filtersOnly {
+		rows, err := tx.Query("SELECT id,payload FROM notification_delivery WHERE username=? AND status='pending'", r.Username)
+		if err != nil {
+			return err
+		}
+		var cancel []int64
+		for rows.Next() {
+			var id int64
+			var raw []byte
+			var e notify.Event
+			if err = rows.Scan(&id, &raw); err != nil {
+				rows.Close()
+				return err
+			}
+			if err = json.Unmarshal(raw, &e); err != nil {
+				rows.Close()
+				return err
+			}
+			if !r.Preferences.Allows(e) {
+				cancel = append(cancel, id)
+			}
+		}
+		if err = rows.Err(); err != nil {
+			return err
+		}
+		for _, id := range cancel {
+			if _, err = tx.Exec("UPDATE notification_delivery SET status='cancelled',error='delivery.settingsChanged' WHERE id=? AND status='pending'", id); err != nil {
+				return err
+			}
+		}
+		return tx.Commit()
 	}
 	_, err = tx.Exec("UPDATE notification_delivery SET status='cancelled',error='delivery.settingsChanged' WHERE username=? AND status='pending'", r.Username)
 	if err != nil {
@@ -209,7 +252,7 @@ func (s *Store) ObserveNotification(r Recipient, e notify.Event, stamp time.Time
 	if _, err = tx.Exec("INSERT INTO notification_seen VALUES(?,?,?,?) ON CONFLICT(username,id) DO UPDATE SET state=excluded.state,updated=excluded.updated", r.Username, e.ID, state, time.Now().Unix()); err != nil {
 		return err
 	}
-	if r.Preferences.Enabled && stamp.Unix() >= r.Since && !(fresh && e.Resolved) {
+	if r.Preferences.Enabled && r.Preferences.Allows(e) && stamp.Unix() >= r.Since && !(fresh && e.Resolved) {
 		for channel, devices := range destinations {
 			for _, device := range devices {
 				if _, err = tx.Exec("INSERT OR IGNORE INTO notification_delivery(username,event_key,channel,device,payload,status,attempts,next_attempt,created,error) VALUES(?,?,?,?,?,'pending',0,?,?, '')", r.Username, e.ID+":"+e.Revision+":"+state, channel, device, raw, time.Now().Unix(), time.Now().Unix()); err != nil {
@@ -254,7 +297,7 @@ func (s *Store) Deliveries(user string, pending bool) ([]Delivery, error) {
 }
 func (s *Store) FinishDelivery(d Delivery, status, reason string) error {
 	next := time.Now().Add(time.Duration(1<<min(d.Attempts, 6)) * time.Minute).Unix()
-	_, err := s.db.Exec("UPDATE notification_delivery SET status=?,error=?,attempts=attempts+1,next_attempt=? WHERE id=?", status, reason, next, d.ID)
+	_, err := s.db.Exec("UPDATE notification_delivery SET status=?,error=?,attempts=attempts+1,next_attempt=? WHERE id=? AND status='pending'", status, reason, next, d.ID)
 	return err
 }
 func (s *Store) PruneDeliveries() {

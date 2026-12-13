@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os/exec"
 	"panasms.local/backend/internal/management"
 	"panasms.local/backend/internal/system"
 	"strings"
@@ -180,6 +181,8 @@ func (s *Server) monitorDevices(ctx context.Context, jobs []management.Job) (sys
 			s.storageReadAt = time.Time{}
 			return snapshot, err
 		}
+		s.recordArrays(snapshot.Arrays)
+		s.monitorUnits(ctx)
 		s.storageReadAt = time.Now()
 		s.monitorStorage = snapshot
 		s.storageRevision = revision
@@ -228,4 +231,44 @@ func (s *Server) recordDevices(current map[string]deviceSnapshot, jobs []managem
 		}
 	}
 	s.knownDevices = current
+}
+
+func (s *Server) monitorUnits(ctx context.Context) {
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, "systemctl", "list-units", "--all", "--no-legend", "--plain", "--no-pager", "panasms-module-*.service", "panasms-os-check.service").Output()
+	if err == nil {
+		s.recordUnits(string(out))
+	}
+}
+func (s *Server) recordUnits(raw string) {
+	for _, line := range strings.Split(raw, "\n") {
+		f := strings.Fields(line)
+		if len(f) < 4 || f[1] != "loaded" || (f[2] != "failed" && f[2] != "active" && f[2] != "inactive") {
+			continue
+		}
+		if f[0] == "panasms-os-check.service" {
+			if f[2] != "active" {
+				s.Store.Alert("os-check", "OS package check failed", f[2] == "failed")
+			}
+		} else if strings.HasPrefix(f[0], "panasms-module-") && strings.HasSuffix(f[0], ".service") {
+			name := strings.TrimSuffix(strings.TrimPrefix(f[0], "panasms-module-"), ".service")
+			s.Store.Alert("module:"+name, "Module service failed: "+name, f[2] == "failed")
+		}
+	}
+}
+func (s *Server) recordArrays(arrays []system.Array) {
+	for _, a := range arrays {
+		name := a.Device
+		if name == "" {
+			name = a.Name
+		}
+		if name == "" {
+			continue
+		}
+		failed := a.Missing > 0 || a.Degraded != "" && a.Degraded != "0"
+		if failed || a.Degraded == "0" {
+			s.Store.Alert("raid:"+name, "Degraded RAID array: "+name, failed)
+		}
+	}
 }

@@ -61,7 +61,7 @@ def save_registry(data):
     atomic(REGISTRY, json.dumps(data, ensure_ascii=False), 0o644)
 
 
-CORE_MODULE_IDS = frozenset(['account-details', 'account-sessions', 'accounts', 'core', 'data-folders', 'disk', 'file', 'filesystem', 'folder', 'group', 'history', 'home-folders', 'homes', 'homes-check', 'hostname', 'job', 'jobs', 'journal', 'luks', 'module', 'module-catalog', 'module-sources', 'modules', 'mount', 'mount-folders', 'network', 'network-access', 'nfs', 'partition', 'personal-folders', 'power', 'raid', 'raid-candidates', 'service', 'services', 'settings', 'share', 'share-folders', 'sharing', 'smart', 'smb', 'storage', 'storage-luks', 'storage-options', 'storage-snapshots', 'system', 'system-updates', 'updates', 'user', 'users', 'web-access'])
+CORE_MODULE_IDS = frozenset(['account-details', 'account-sessions', 'accounts', 'core', 'data-folders', 'disk', 'file', 'filesystem', 'folder', 'group', 'history', 'home-folders', 'homes', 'homes-check', 'hostname', 'job', 'jobs', 'journal', 'luks', 'machine-settings', 'module', 'module-catalog', 'module-sources', 'modules', 'mount', 'mount-folders', 'network', 'network-access', 'nfs', 'partition', 'personal-folders', 'power', 'raid', 'raid-candidates', 'service', 'services', 'settings', 'share', 'share-folders', 'sharing', 'smart', 'smb', 'storage', 'storage-luks', 'storage-options', 'storage-snapshots', 'system', 'system-updates', 'updates', 'user', 'users', 'web-access'])
 
 
 def manifest(m, install=True):

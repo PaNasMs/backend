@@ -68,6 +68,12 @@ func Query(ctx context.Context, view, target string) (json.RawMessage, error) {
 	case "nfs":
 		// NFS publication is owned by accounts/sharing, not this host dispatcher.
 		return nil, reject("Unknown system query")
+	case "machine-settings":
+		s, err := readSettings(ctx, systemops.Command)
+		if err != nil {
+			return nil, err
+		}
+		return marshal(s)
 	case "power":
 		return powerQuery(ctx)
 	case "services":

@@ -14,16 +14,21 @@ import (
 // host.py ACTIONS subset ported in GO-03. folder.permissions and the nfs.*/smb.*
 // actions are intentionally excluded (they stay legacy until GO-06/GO-07).
 var Actions = map[string]bool{
-	"system.poweroff": true,
-	"system.reboot":   true,
-	"service.start":   true,
-	"service.stop":    true,
-	"service.restart": true,
-	"service.enable":  true,
-	"service.disable": true,
-	"updates.refresh": true,
-	"updates.install": true,
-	"updates.repair":  true,
+	"system.timezone":          true,
+	"system.ntp":               true,
+	"system.clock":             true,
+	"system.ssh":               true,
+	"system.renew-certificate": true,
+	"system.poweroff":          true,
+	"system.reboot":            true,
+	"service.start":            true,
+	"service.stop":             true,
+	"service.restart":          true,
+	"service.enable":           true,
+	"service.disable":          true,
+	"updates.refresh":          true,
+	"updates.install":          true,
+	"updates.repair":           true,
 }
 
 // Plan reproduces host.plan for the ported actions: it validates the target,
@@ -37,6 +42,10 @@ func Plan(ctx context.Context, action string, params map[string]any) (json.RawMe
 	var state any = map[string]any{}
 	var details []any
 
+	switch action {
+	case "system.timezone", "system.ntp", "system.clock", "system.ssh", "system.renew-certificate":
+		return configure(ctx, action, params, nil, false, systemops.Command)
+	}
 	switch {
 	case action == "system.poweroff" || action == "system.reboot":
 		target = "NAS"
@@ -114,6 +123,10 @@ func Execute(ctx context.Context, action string, params map[string]any, r *syste
 	}
 	target, _ := params["target"].(string)
 
+	switch action {
+	case "system.timezone", "system.ntp", "system.clock", "system.ssh", "system.renew-certificate":
+		return configure(ctx, action, params, r, true, systemops.Command)
+	}
 	switch {
 	case action == "system.poweroff" || action == "system.reboot":
 		verb := strings.SplitN(action, ".", 2)[1]

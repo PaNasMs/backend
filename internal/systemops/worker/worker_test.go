@@ -397,3 +397,13 @@ func TestSystemUpdateQueryAndRecoveryRemainAdminOnly(t *testing.T) {
 		}
 	}
 }
+
+func TestMemberCannotAdministerMachine(t *testing.T) {
+	d, _ := setup()
+	d.Authorize = func(string) (auth.Identity, error) { return auth.Identity{Role: "user"}, nil }
+	for _, mode := range []systemops.Mode{systemops.ModeQuery, systemops.ModePlan, systemops.ModeExecute} {
+		if _, err := d.Handle(mode, "member", &systemops.Request{View: "machine-settings", Action: "system.ssh", Params: map[string]any{"value": "stop"}}, reporter()); err == nil {
+			t.Fatal(mode)
+		}
+	}
+}

@@ -170,3 +170,53 @@ func TestNotificationFanoutIsIndependentAndDeduplicated(t *testing.T) {
 		t.Fatal("empty selection sent externally")
 	}
 }
+
+func TestCategoryChangePreservesOtherRetries(t *testing.T) {
+	s := deliveryStore(t)
+	r := Recipient{Username: "alice", UID: 1000, Principal: "one", Preferences: notify.Defaults()}
+	r.Preferences.Enabled = true
+	if err := s.SaveRecipient(r); err != nil {
+		t.Fatal(err)
+	}
+	observe := func(id, kind string) {
+		if err := s.ObserveNotification(r, notify.Event{ID: id, Severity: "error", Kind: kind, Revision: "1"}, time.Now()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	observe("module:backup", "module")
+	observe("os-check", "os-check")
+	rows, err := s.Deliveries("alice", false)
+	if err != nil || len(rows) != 2 {
+		t.Fatal(rows, err)
+	}
+	for _, d := range rows {
+		if err = s.FinishDelivery(d, "pending", "delivery.connectionFailed"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r.Preferences.Muted = []string{"modules"}
+	if err = s.SaveRecipient(r); err != nil {
+		t.Fatal(err)
+	}
+	observe("module:files", "module")
+	r.Preferences.Muted = nil
+	if err = s.SaveRecipient(r); err != nil {
+		t.Fatal(err)
+	}
+	observe("module:files", "module")
+	rows, err = s.Deliveries("alice", false)
+	if err != nil || len(rows) != 2 {
+		t.Fatal(rows, err)
+	}
+	for _, d := range rows {
+		if d.Attempts != 1 || d.Event.Kind == "module" && d.Status != "cancelled" || d.Event.Kind == "os-check" && d.Status != "pending" {
+			t.Fatal(d)
+		}
+	}
+	for _, invalid := range [][]string{{"other"}, {"updates", "updates"}} {
+		r.Preferences.Muted = invalid
+		if r.Preferences.Validate() == nil {
+			t.Fatal(invalid)
+		}
+	}
+}

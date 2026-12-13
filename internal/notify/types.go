@@ -8,6 +8,7 @@ import (
 	"net/mail"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -29,6 +30,7 @@ type Config struct {
 	Contact         string `json:"contact"`
 }
 type Preferences struct {
+	Muted   []string            `json:"muted,omitempty"`
 	Enabled bool                `json:"enabled"`
 	Email   string              `json:"email"`
 	ChatID  string              `json:"chatId"`
@@ -47,6 +49,16 @@ func (p Preferences) Validate() error {
 	}
 	if p.ChatID != "" && !regexp.MustCompile(`^[1-9][0-9]{0,19}$`).MatchString(p.ChatID) {
 		return errors.New("delivery.invalidChat")
+	}
+	for i, k := range p.Muted {
+		switch k {
+		case "system", "storage", "modules", "updates", "accounts", "network", "tasks":
+		default:
+			return errors.New("delivery.invalidRoutes")
+		}
+		if slices.Contains(p.Muted[:i], k) {
+			return errors.New("delivery.invalidRoutes")
+		}
 	}
 	if len(p.Routes) != 4 {
 		return errors.New("delivery.invalidRoutes")
@@ -164,6 +176,9 @@ func (e Event) Localized(lang string, c *Catalog) Message {
 		"device-ejected":      {"The drive can be disconnected safely.", "Накопитель можно безопасно отключить.", "Накопичувач можна безпечно відключити."},
 		"update":              {"System update status changed. Review Updates.", "Изменилось состояние обновления системы. Проверьте раздел обновлений.", "Змінився стан оновлення системи. Перевірте розділ оновлень."},
 		"test":                {"Notification delivery works.", "Доставка уведомлений работает.", "Доставка сповіщень працює."},
+		"module":              {"Module service failure", "Сбой службы модуля", "Збій служби модуля"},
+		"raid":                {"Degraded RAID array", "Деградация RAID-массива", "Деградація RAID-масиву"},
+		"os-check":            {"OS package check failed", "Ошибка проверки пакетов ОС", "Помилка перевірки пакетів ОС"},
 		"generic":             {"A new event is available in the NAS notification list.", "В списке уведомлений NAS появилось новое событие.", "У списку сповіщень NAS з’явилася нова подія."},
 	}
 	t, ok := texts[e.Kind]
@@ -254,4 +269,40 @@ func (c Channels) MarshalJSON() ([]byte, error) {
 		return []byte("[]"), nil
 	}
 	return json.Marshal([]string(c))
+}
+
+func (e Event) Category() string {
+	switch e.Kind {
+	case "module":
+		return "modules"
+	case "smart", "heat", "device-busy", "device-connected", "device-disconnected", "device-ejected", "raid", "system-full":
+		return "storage"
+	case "update", "os-check":
+		return "updates"
+	case "job":
+		prefix, _, _ := strings.Cut(e.Action, ".")
+		switch prefix {
+		case "module", "backup", "cloud-sync", "containers", "file-drop", "files", "terminal", "viewers", "integration-widgets":
+			return "modules"
+		case "updates":
+			return "updates"
+		case "user", "group":
+			return "accounts"
+		case "network":
+			return "network"
+		case "storage", "raid", "smart", "luks", "disk", "mount", "partition", "filesystem":
+			return "storage"
+		}
+		if strings.HasPrefix(e.Action, "system.update.") {
+			return "updates"
+		}
+		return "tasks"
+	}
+	if strings.HasPrefix(e.ID, "smb-password:") {
+		return "accounts"
+	}
+	return "system"
+}
+func (p Preferences) Allows(e Event) bool {
+	return e.Kind == "test" || !slices.Contains(p.Muted, e.Category())
 }

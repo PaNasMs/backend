@@ -206,6 +206,22 @@ func eventForAlert(a store.Alert, jobs map[string]management.Job) notify.Event {
 		e.Severity = "info"
 	}
 	switch {
+	case strings.HasPrefix(a.ID, "module:"):
+		e.Kind = "module"
+		e.Object = strings.TrimPrefix(a.ID, "module:")
+		e.Route = "/modules"
+		e.Resolved = !a.Active
+	case strings.HasPrefix(a.ID, "raid:"):
+		e.Kind = "raid"
+		e.Object = strings.TrimPrefix(a.ID, "raid:")
+		e.Route = "/storage/disks"
+		e.Resolved = !a.Active
+	case a.ID == "os-check":
+		e.Kind = "os-check"
+		e.Route = "/system/updates"
+		e.Resolved = !a.Active
+	case strings.HasPrefix(a.ID, "smb-password:"):
+		e.Resolved = !a.Active
 	case a.ID == "cpu-hot" || a.ID == "system-full":
 		e.Kind = a.ID
 		e.Severity = "critical"
@@ -294,7 +310,7 @@ func (s *Server) deliveryCycle(ctx context.Context) error {
 			visible[recipient.Username][a.ID] = eventForAlert(a, jobs)
 			stamp, err := time.Parse(time.RFC3339, a.Updated)
 			if err == nil {
-				if err = s.Store.ObserveNotification(recipient, eventForAlert(a, jobs), stamp); err != nil {
+				if err = s.Store.ObserveNotification(recipient, visible[recipient.Username][a.ID], stamp); err != nil {
 					return err
 				}
 			}
@@ -314,7 +330,7 @@ func (s *Server) deliveryCycle(ctx context.Context) error {
 			return err
 		}
 		id, err := s.lookupIdentity(d.User, s.Allowed)
-		if err != nil || id.UID != r.UID || id.Principal != r.Principal || !r.Preferences.Enabled || (id.Role != "admin" && d.Event.Kind != "test" && d.Event.Kind != "job") {
+		if err != nil || id.UID != r.UID || id.Principal != r.Principal || !r.Preferences.Enabled || !r.Preferences.Allows(d.Event) || (id.Role != "admin" && d.Event.Kind != "test" && d.Event.Kind != "job") {
 			if err := s.Store.FinishDelivery(d, "cancelled", "delivery.accessChanged"); err != nil {
 				return err
 			}

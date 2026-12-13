@@ -1181,6 +1181,11 @@ components:
       additionalProperties: false
       required: [enabled, email, chatId, routes]
       properties:
+        muted:
+          type: array
+          uniqueItems: true
+          maxItems: 7
+          items: {type: string, enum: [system, storage, modules, updates, accounts, network, tasks]}
         enabled: {type: boolean}
         email: {type: string}
         chatId: {type: string}

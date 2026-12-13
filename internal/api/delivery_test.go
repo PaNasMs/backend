@@ -9,6 +9,7 @@ import (
 	"panasms.local/backend/internal/auth"
 	"panasms.local/backend/internal/management"
 	"panasms.local/backend/internal/store"
+	"panasms.local/backend/internal/system"
 	"strings"
 	"testing"
 )
@@ -138,5 +139,30 @@ func TestAlertedJobsRequestsOnlyActiveJobAlerts(t *testing.T) {
 	jobs := s.alertedJobs(context.Background())
 	if query != "alert=j1" || jobs["j1"].Target != "/srv/a" || len(jobs) != 1 {
 		t.Fatal(query, jobs)
+	}
+}
+
+func TestServiceAndArrayTransitions(t *testing.T) {
+	s := testServer(t)
+	for _, state := range []string{"failed", "failed", "active"} {
+		s.recordUnits("panasms-module-backup.service loaded " + state + " running Backup\nother.service loaded failed failed")
+		degraded := "1"
+		check := "failed"
+		if state == "active" {
+			degraded = "0"
+			check = "inactive"
+		}
+		s.recordUnits("panasms-os-check.service loaded " + check + " dead")
+		s.recordArrays([]system.Array{{Device: "/dev/md0", Degraded: degraded}})
+		alerts, err := s.Store.Alerts()
+		if err != nil || len(alerts) != 3 {
+			t.Fatal(alerts, err)
+		}
+		for _, a := range alerts {
+			e := eventForAlert(a, nil)
+			if e.Resolved != (state == "active") || e.Category() != map[string]string{"module": "modules", "os-check": "updates", "raid": "storage"}[e.Kind] {
+				t.Fatal(e)
+			}
+		}
 	}
 }

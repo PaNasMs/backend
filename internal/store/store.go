@@ -162,6 +162,10 @@ type Alert struct {
 
 func alertSeverity(id, message string) string {
 	switch {
+	case strings.HasPrefix(id, "raid:"):
+		return "critical"
+	case strings.HasPrefix(id, "module:"), id == "os-check", strings.HasPrefix(id, "smb-password:"):
+		return "error"
 	case strings.HasPrefix(id, "job:"):
 		if strings.Contains(message, "Cancelled") {
 			return "warning"

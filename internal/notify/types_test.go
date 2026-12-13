@@ -1,7 +1,14 @@
 package notify
 
 import (
+	"context"
+	"crypto/ecdh"
+	"crypto/rand"
+	"encoding/base64"
 	"encoding/json"
+	"io"
+	"net/http"
+	"strings"
 	"testing"
 )
 
@@ -69,5 +76,57 @@ func TestLegacyRoutesRemainCompatible(t *testing.T) {
 	var decoded struct{ Routes map[string][]string }
 	if err := json.Unmarshal(raw, &decoded); err != nil {
 		t.Fatal(err)
+	}
+}
+
+type deliveryTransport func(*http.Request) (*http.Response, error)
+
+func (f deliveryTransport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+func TestProviderResponses(t *testing.T) {
+	old := http.DefaultTransport
+	defer func() { http.DefaultTransport = old }()
+	status := 200
+	http.DefaultTransport = deliveryTransport(func(r *http.Request) (*http.Response, error) {
+		if r.Method != "POST" {
+			t.Fatal(r.Method)
+		}
+		if r.URL.Host == "api.telegram.org" {
+			var data map[string]any
+			if err := json.NewDecoder(r.Body).Decode(&data); err != nil || data["chat_id"] != "123" {
+				t.Fatal(err)
+			}
+		} else if r.URL.Host != "fcm.googleapis.com" || r.Header.Get("Authorization") == "" {
+			t.Fatal("invalid push request")
+		}
+		return &http.Response{StatusCode: status, Body: io.NopCloser(strings.NewReader(`{"ok":true}`)), Header: http.Header{}}, nil
+	})
+	ctx := context.Background()
+	cfg := Config{TelegramEnabled: true, TelegramToken: "test", Contact: "mailto:test@example.org"}
+	if err := SendTelegram(ctx, cfg, "123", Message{}); err != nil {
+		t.Fatal(err)
+	}
+	status = 429
+	if err := SendTelegram(ctx, cfg, "123", Message{}); err == nil {
+		t.Fatal("accepted rate limit")
+	}
+	private, public, err := NewPushKeys()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.PrivateKey = private
+	cfg.PublicKey = public
+	key, err := ecdh.P256().GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sub := Subscription{Endpoint: "https://fcm.googleapis.com/test"}
+	sub.Keys.P256dh = base64.RawURLEncoding.EncodeToString(key.PublicKey().Bytes())
+	sub.Keys.Auth = base64.RawURLEncoding.EncodeToString(make([]byte, 16))
+	for _, code := range []int{201, 404, 410, 503} {
+		status = code
+		err = SendPush(ctx, cfg, sub, Message{Body: "test"})
+		if (code == 201) != (err == nil) || (code == 404 || code == 410) != (err == ErrExpired) {
+			t.Fatal(code, err)
+		}
 	}
 }

@@ -146,6 +146,17 @@ func main() {
 
 	mux.HandleFunc("/power-control", powerControlHandler(allowed))
 	mux.HandleFunc("/oled", oledHandler(allowed))
+	mux.HandleFunc("/cooling-profile", func(w http.ResponseWriter, r *http.Request) {
+		if id, err := auth.LookupPanel(r.URL.Query().Get("user"), allowed); err != nil || r.Method != "PUT" || id.Role != "admin" {
+			w.WriteHeader(403)
+			return
+		}
+		if cooling.SaveProfile(r.URL.Query().Get("profile")) != nil {
+			w.WriteHeader(503)
+			return
+		}
+		w.WriteHeader(204)
+	})
 	mux.HandleFunc("/cooling", func(w http.ResponseWriter, r *http.Request) {
 		if id, err := auth.LookupPanel(r.URL.Query().Get("user"), allowed); err != nil || (r.Method != "GET" && id.Role != "admin") {
 			http.Error(w, "access denied", 403)

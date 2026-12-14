@@ -49,6 +49,7 @@ func main() {
 	defer stop()
 	go s.Run(ctx)
 	go s.ServeHome(ctx)
+	go s.ServeHomeMQTT(ctx)
 	go func() {
 		if err := s.ServeGrantBroker(ctx, "/run/panasms-core/grants.sock"); err != nil {
 			log.Fatal(err)

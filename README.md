@@ -727,3 +727,37 @@ blocks key lookup. Revocation covers aliases, downloaded catalogs and local
 package installation. Inspect installed modules separately. Provision a new
 public key and publish a newer catalog before resuming imports. Older clients
 need the core update to enforce these checks.
+
+### Home Assistant MQTT discovery
+
+For monitoring with the built-in MQTT integration, enable discovery in Home
+Assistant and use its existing broker. No custom component, panel access or
+pairing command is required. The core publishes one device with 14 sensors
+from its monitoring cache. It never subscribes to commands. This setup
+uses the default `homeassistant` discovery prefix.
+
+Provision a broker account that can publish to
+`homeassistant/device/<device-id>/config` and `panasms/<device-id>/#`.
+Use the exact device ID in access rules. The ID is `panasms_` followed by the
+first 15 lowercase hex digits of SHA-256 over `panasms-mqtt:` and the trimmed
+system machine ID. Keep machine IDs unique across cloned systems.
+
+On the NAS, store a JSON object with `url`, `username` and `password` as a
+systemd encrypted credential named `panasms-mqtt`. Use a trusted TLS endpoint
+such as `ssl://broker.example.org:8883`. A `tcp://` URL sends credentials and
+sensor values in cleartext. Only use it on a trusted isolated network.
+Never put the password in a command argument or the unit file. Feed JSON
+through standard input to `systemd-creds encrypt --name=panasms-mqtt - /etc/panasms/mqtt.cred`.
+Create a drop-in for `panasms-core.service` with these lines.
+
+```ini
+[Service]
+LoadCredentialEncrypted=panasms-mqtt:/etc/panasms/mqtt.cred
+```
+
+Reload systemd and restart the core when it is idle. The device appears
+automatically in MQTT. The broker retains discovery and availability, while
+state expires after 75 seconds. The core publishes every 15 seconds and
+announces the device again on reconnect. To disconnect, remove the drop-in,
+reload systemd and restart the core. Revoke the broker account and clear
+the retained discovery and availability messages for that device.

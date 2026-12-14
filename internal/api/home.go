@@ -202,3 +202,10 @@ func (s *Server) homeCommand(ctx context.Context, g homeassistant.Grant, action 
 	}
 	return errors.New("unsupported command")
 }
+
+func (s *Server) ServeHomeMQTT(ctx context.Context) {
+	homeassistant.RunMQTT(ctx, func() homeassistant.Reading {
+		snapshot := s.homeData("", nil)
+		return homeassistant.Reading{Name: snapshot.Name, Stale: snapshot.Stale, Sensors: snapshot.Sensors}
+	})
+}

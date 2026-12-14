@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -98,4 +99,21 @@ func TestRevocationFollowsKeyAcrossPublisherAliases(t *testing.T) {
 			}
 		}
 	}
+}
+
+func TestRevokedPublisherCannotEnroll(t *testing.T) {
+	s, files, key := catalogFixture(t)
+	signCatalogFixture(t, files, key, []any{})
+	_, digest, err := sourcePublic(files[fixtureBase+"keys/catalog.pem"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(filepath.Join(s.keys, "revoked.sha256"), []byte(digest), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.prepare(context.Background(), "module.source-add", map[string]any{"url": fixtureBase}, "alice"); err == nil || !strings.Contains(err.Error(), "revoked") {
+		t.Fatal(err)
+	}
+	assertAbsent(t, filepath.Join(s.keys, "catalog.pem"))
+	assertAbsent(t, filepath.Join(filepath.Dir(s.keys), sourceFile))
 }

@@ -219,20 +219,27 @@ func readPublicKey(directory, signer string, trustedUID uint32) (ed25519.PublicK
 	if !ok {
 		return nil, reject("Invalid module signing key")
 	}
-	revoked, err := readOwnedAt(dir, "revoked.sha256", trustedUID, 64<<10)
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
+	digest := sha256.Sum256(block.Bytes)
+	if err := checkRevocation(dir, trustedUID, hex.EncodeToString(digest[:])); err != nil {
 		return nil, err
 	}
-	digest := sha256.Sum256(block.Bytes)
+	return public, nil
+}
+func checkRevocation(dir *os.File, trustedUID uint32, digest string) error {
+	revoked, err := readOwnedAt(dir, "revoked.sha256", trustedUID, 64<<10)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+
 	for _, fingerprint := range strings.Fields(string(revoked)) {
 		if !catalogHash.MatchString(fingerprint) {
-			return nil, reject("Invalid module key revocation list")
+			return reject("Invalid module key revocation list")
 		}
-		if fingerprint == hex.EncodeToString(digest[:]) {
-			return nil, reject("Module signing key has been revoked")
+		if fingerprint == digest {
+			return reject("Module signing key has been revoked")
 		}
 	}
-	return public, nil
+	return nil
 }
 
 func decodeRegistry(raw []byte) (Registry, error) {

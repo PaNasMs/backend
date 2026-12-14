@@ -28,6 +28,7 @@ import (
 )
 
 type Server struct {
+	homeState             atomic.Pointer[homeSnapshot]
 	transfers             sync.Map
 	transferID            atomic.Uint64
 	deliveryMu            sync.Mutex

@@ -60,7 +60,7 @@ func (s *Server) externalCookie(w http.ResponseWriter, value string, age int) {
 }
 func (s *Server) externalProviders(w http.ResponseWriter, r *http.Request) {
 	result := map[string]any{}
-	for _, provider := range []string{"google", "github", "dropbox"} {
+	for _, provider := range []string{"google", "github", "dropbox", "onedrive"} {
 		c, err := s.Store.ExternalConfig(provider)
 		if err != nil {
 			fail(w, 503, "external.unavailable")
@@ -201,7 +201,7 @@ func (s *Server) externalStart(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &body) {
 		return
 	}
-	if (body.Purpose == "login" && !external.LoginSupported(provider)) || (body.Purpose == "grant" && provider != "google" && provider != "dropbox" && provider != "github") {
+	if (body.Purpose == "login" && !external.LoginSupported(provider)) || (body.Purpose == "grant" && !external.Supported(provider)) {
 		fail(w, 400, "external.unsupportedPurpose")
 		return
 	}
@@ -233,6 +233,8 @@ func (s *Server) externalStart(w http.ResponseWriter, r *http.Request) {
 			switch provider {
 			case "google":
 				flow.Scope = external.DriveScope
+			case "onedrive":
+				flow.Scope = external.OneDriveScope
 			case "dropbox":
 				flow.Scope = external.DropboxFilesScope
 			default:
@@ -416,7 +418,9 @@ func (s *Server) externalPoll(w http.ResponseWriter, r *http.Request) {
 	var account external.Account
 	var authorization external.Authorization
 	if flow.Scope != "" {
-		if flow.Provider == "dropbox" {
+		if flow.Provider == "onedrive" {
+			authorization, err = external.ExchangeOneDriveGrant(r.Context(), s.external.client, config.ClientID, config.ClientSecret, result.Code, flow.Verifier, flow.Scope)
+		} else if flow.Provider == "dropbox" {
 			authorization, err = external.ExchangeDropboxGrant(r.Context(), s.external.client, config.ClientID, config.ClientSecret, result.Code, flow.Verifier, flow.Scope)
 		} else if flow.Provider == "github" {
 			authorization, err = external.ExchangeGitHubGrant(r.Context(), s.external.client, config.ClientID, config.ClientSecret, result.Code, flow.Verifier, flow.Scope)

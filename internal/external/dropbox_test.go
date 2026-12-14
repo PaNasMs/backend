@@ -75,3 +75,32 @@ func TestDropboxRefreshUsesDropboxAndPreservesRefresh(t *testing.T) {
 		}
 	}
 }
+
+func TestOneDriveOfflineGrant(t *testing.T) {
+	u, err := url.Parse(AuthorizeProviderGrant("onedrive", "id", "state", "nonce", "verifier", "subject", OneDriveScope))
+	if err != nil || u.Host != "login.microsoftonline.com" || u.Query().Get("scope") != OneDriveScope+" offline_access" || u.Query().Get("code_challenge_method") != "S256" {
+		t.Fatal(u, err)
+	}
+	for _, test := range []struct {
+		scope string
+		valid bool
+	}{{"omitted", true}, {OneDriveScope, true}, {"User.Read", false}, {"", false}} {
+		client := &http.Client{Transport: transport(func(r *http.Request) (*http.Response, error) {
+			response := map[string]any{"id": "alice"}
+			if r.URL.Host == "login.microsoftonline.com" {
+				response = map[string]any{"access_token": "test", "refresh_token": "refresh", "token_type": "bearer", "expires_in": 3600}
+				if test.scope != "omitted" {
+					response["scope"] = test.scope
+				}
+			} else if r.URL.Host != "graph.microsoft.com" {
+				t.Fatal(r.URL)
+			}
+			raw, _ := json.Marshal(response)
+			return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": []string{"application/json"}}, Body: io.NopCloser(strings.NewReader(string(raw)))}, nil
+		})}
+		result, err := ExchangeOneDriveGrant(context.Background(), client, "id", "secret", "code", "verifier", OneDriveScope)
+		if (err == nil) != test.valid || test.valid && result.Account.Subject != "alice" {
+			t.Fatal(test, err)
+		}
+	}
+}

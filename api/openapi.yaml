@@ -25,7 +25,7 @@ paths:
     - name: provider
       in: path
       required: true
-      schema: {type: string, enum: [google, github, dropbox]}
+      schema: {type: string, enum: [google, github, dropbox, onedrive]}
     get:
       operationId: getExternalProviderSettings
       description: Administrator only. Returns a secretConfigured flag, never the secret.
@@ -152,7 +152,7 @@ paths:
     - name: provider
       in: path
       required: true
-      schema: {type: string, enum: [google, github, dropbox]}
+      schema: {type: string, enum: [google, github, dropbox, onedrive]}
     post:
       operationId: startExternalProvider
       description: Starts provider-bound OAuth authorization (Google OIDC) through the fixed
@@ -190,7 +190,7 @@ paths:
     - name: provider
       in: path
       required: true
-      schema: {type: string, enum: [google, github, dropbox]}
+      schema: {type: string, enum: [google, github, dropbox, onedrive]}
     post:
       operationId: pollExternalProvider
       description: Requires the HttpOnly flow cookie from start. Poll at most once every
@@ -227,7 +227,7 @@ paths:
     - name: provider
       in: path
       required: true
-      schema: {type: string, enum: [google, github, dropbox]}
+      schema: {type: string, enum: [google, github, dropbox, onedrive]}
     post:
       operationId: cancelExternalProvider
       description: Cancels the flow belonging to the browser cookie.
@@ -1277,7 +1277,7 @@ components:
       properties:
         provider:
           type: string
-          enum: [google, github, dropbox]
+          enum: [google, github, dropbox, onedrive]
         clientId:
           type: string
         secretConfigured:
@@ -1398,11 +1398,12 @@ components:
         login: {type: boolean, description: Whether this provider supports panel login.}
     ExternalProviders:
       type: object
-      required: [google, github, dropbox]
+      required: [google, github, dropbox, onedrive]
       properties:
         google: {$ref: '#/components/schemas/ExternalProviderAvailability'}
         github: {$ref: '#/components/schemas/ExternalProviderAvailability'}
         dropbox: {$ref: '#/components/schemas/ExternalProviderAvailability'}
+        onedrive: {$ref: '#/components/schemas/ExternalProviderAvailability'}
     ExternalUnlink:
       type: object
       additionalProperties: false

@@ -14,7 +14,7 @@ import (
 )
 
 func Supported(provider string) bool {
-	return provider == "google" || provider == "github" || provider == "dropbox"
+	return provider == "google" || provider == "github" || provider == "dropbox" || provider == "onedrive"
 }
 func LoginSupported(provider string) bool { return provider == "google" || provider == "github" }
 
@@ -30,6 +30,10 @@ func providerConfig(provider, id, secret string) *oauth2.Config {
 	case "github":
 		c.Scopes = []string{"read:user"}
 		c.Endpoint = oauth2.Endpoint{AuthURL: "https://github.com/login/oauth/authorize", TokenURL: "https://github.com/login/oauth/access_token", AuthStyle: oauth2.AuthStyleInParams}
+	case "onedrive":
+		const base = "https://login.microsoftonline.com/common/oauth2/v2.0/"
+		c.Scopes = []string{"User.Read"}
+		c.Endpoint = oauth2.Endpoint{AuthURL: base + "authorize", TokenURL: base + "token", AuthStyle: oauth2.AuthStyleInParams}
 	case "dropbox":
 		c.Scopes = []string{"account_info.read"}
 		c.Endpoint = oauth2.Endpoint{AuthURL: "https://www.dropbox.com/oauth2/authorize", TokenURL: "https://api.dropboxapi.com/oauth2/token", AuthStyle: oauth2.AuthStyleInParams}
@@ -42,7 +46,7 @@ func AuthorizeProvider(provider, id, state, nonce, verifier string) string {
 		return Authorize(id, state, nonce, verifier)
 	}
 	options := []oauth2.AuthCodeOption{oauth2.S256ChallengeOption(verifier)}
-	if provider == "github" {
+	if provider == "github" || provider == "onedrive" {
 		options = append(options, oauth2.SetAuthURLParam("prompt", "select_account"))
 	}
 	if provider == "dropbox" {
@@ -71,6 +75,9 @@ func providerAccount(ctx context.Context, client *http.Client, provider string, 
 	if provider == "dropbox" {
 		method, endpoint = http.MethodPost, "https://api.dropboxapi.com/2/users/get_current_account"
 	}
+	if provider == "onedrive" {
+		endpoint = "https://graph.microsoft.com/v1.0/me?$select=id,displayName,userPrincipalName"
+	}
 	req, err := http.NewRequestWithContext(ctx, method, endpoint, nil)
 	if err != nil {
 		return Account{}, err
@@ -85,6 +92,13 @@ func providerAccount(ctx context.Context, client *http.Client, provider string, 
 	defer response.Body.Close()
 	if response.StatusCode != http.StatusOK {
 		return Account{}, errors.New("provider identity unavailable")
+	}
+	if provider == "onedrive" {
+		var user struct{ ID, DisplayName, UserPrincipalName string }
+		if json.NewDecoder(io.LimitReader(response.Body, 65536)).Decode(&user) != nil || strings.TrimSpace(user.ID) == "" {
+			return Account{}, errors.New("invalid Microsoft identity")
+		}
+		return Account{Subject: user.ID, Name: user.DisplayName, Email: user.UserPrincipalName}, nil
 	}
 	var result struct {
 		ID        int64  `json:"id"`

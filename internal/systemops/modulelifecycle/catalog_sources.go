@@ -127,6 +127,9 @@ func (s lifecycle) discover(ctx context.Context, value string) (Manifest, []byte
 		return nil, nil, err
 	}
 	defer dir.Close()
+	if err = checkRevocation(dir, s.owner, fp); err != nil {
+		return nil, nil, err
+	}
 	previous, err := readOwnedAt(dir, sig.Signer+".pem", s.owner, 8192)
 	if err == nil {
 		_, old, e := sourcePublic(previous)

@@ -708,3 +708,22 @@ automatically after losing its response. Use
 `sudo /usr/lib/panasms/panasms-admin home-assistant revoke ID` to revoke
 one grant. Streams recheck the grant every five seconds and administrator
 identity every 30 seconds. A new connection always checks both.
+
+### Module catalog trust
+
+The agent verifies the official schema 1 catalog signature before checking its Unix
+issue and expiry times. It accepts a lifetime of at most 30 days and allows five
+minutes of clock skew for issuance. Keep the root-owned file
+`/etc/panasms/official-catalog.json` across upgrades and key changes. It records
+the newest accepted timestamp and SHA-256. A damaged record blocks refresh until
+an administrator restores the latest trusted copy. Third-party catalogs keep
+their existing signature policy.
+
+To revoke a module key, update the root-owned file
+`/etc/panasms/module-keys/revoked.sha256` through the independent system trust
+channel. Use one lowercase SHA-256 digest of the DER SubjectPublicKeyInfo per
+line. Install the complete list atomically with mode 0600. A malformed entry
+blocks key lookup. Revocation covers aliases, downloaded catalogs and local
+package installation. Inspect installed modules separately. Provision a new
+public key and publish a newer catalog before resuming imports. Older clients
+need the core update to enforce these checks.

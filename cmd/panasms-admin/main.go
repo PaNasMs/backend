@@ -10,12 +10,15 @@ import (
 	"os/signal"
 	"syscall"
 
+	"panasms.local/backend/internal/homeassistant"
 	"panasms.local/backend/internal/systemops/systemupdates"
 )
 
 func run(args []string) error {
 	if len(args) > 0 {
 		switch args[0] {
+		case "home-assistant":
+			return homeassistant.Admin(args[1:])
 		case "maintenance":
 			return systemupdates.Maintenance(context.Background(), args[1:])
 		case "tls":

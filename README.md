@@ -678,6 +678,37 @@ an administrator should decide whether stopping its service is appropriate.
 Native recovery also understands the old three-field journal. The retained
 Python handler refuses native journals and unknown transaction directories.
 
+### Home Assistant API v1
+
+The optional listener starts on TCP 18444 only after root provisions a TLS
+identity and the core restarts. The panel and its login cookies have no routes
+on this listener. Pair from a trusted local terminal with
+`sudo /usr/lib/panasms/panasms-admin home-assistant pair USER`. Keep the grant
+ID for revocation. Enter the displayed credential only in the Home Assistant
+integration. It combines the certificate SHA-256 pin and a random 256-bit bearer
+token. The NAS stores its digest. Protect the original identity file in
+`/etc/panasms/home-assistant` when restoring the same device. Provision a
+separate identity on each NAS.
+
+Avahi advertises `_panasms._tcp` with the certificate digest as TXT field
+`id`. Discovery does not authorize a client. Verify the pinned certificate and
+send the token in the Authorization header with the Bearer scheme.
+`GET /v1/state` returns the latest cached snapshot. `GET /v1/events` upgrades
+to a WebSocket and immediately sends a complete snapshot, then a new one
+every five seconds. Reconnect with the same credential. A snapshot contains
+`version`, `id`, `name`, Unix seconds in `observedAt`, `stale`, `scopes` and
+`sensors`. Missing values are unavailable. Data older than 45 seconds expires.
+
+Monitoring grants cannot submit commands. Optional arguments to pair are
+`power`, `cooling` and `backup=PLAN_ID`. A JSON POST to `/v1/commands` accepts
+one `action`. Power allows `reboot` and `poweroff` without another prompt,
+cooling allows `quiet`, `balanced` and `performance`, and `backup` starts
+only the bound plan. HTTP 202 acknowledges acceptance. Never retry a command
+automatically after losing its response. Use
+`sudo /usr/lib/panasms/panasms-admin home-assistant revoke ID` to revoke
+one grant. Streams recheck the grant every five seconds and administrator
+identity every 30 seconds. A new connection always checks both.
+
 ### Module catalog trust
 
 The agent verifies the official schema 1 catalog signature before checking its Unix

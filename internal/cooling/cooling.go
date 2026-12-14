@@ -101,9 +101,20 @@ func readState(root string) (any, error) {
 	observed, _ := status["observedAt"].(float64)
 	return map[string]any{"config": cfg.Settings, "configured": configured, "capabilities": DetectCapabilities(root), "status": status, "available": configured && time.Now().Unix()-int64(observed) < 5}, nil
 }
+func SaveProfile(profile string) error {
+	if profile == "" {
+		return errors.New("missing profile")
+	}
+	return save(Settings{}, profile)
+}
 func Save(settings Settings) error {
-	if err := Validate(settings); err != nil {
-		return err
+	return save(settings, "")
+}
+func save(settings Settings, profile string) error {
+	if profile == "" {
+		if err := Validate(settings); err != nil {
+			return err
+		}
 	}
 	mu.Lock()
 	defer mu.Unlock()
@@ -122,6 +133,13 @@ func Save(settings Settings) error {
 	}
 	previous := append([]byte(nil), raw...)
 	old := normalize(cfg.Settings)
+	if profile != "" {
+		settings = old
+		settings.Profile = profile
+		if err := Validate(settings); err != nil {
+			return err
+		}
+	}
 	if settings.CPUMaxKHz == nil {
 		settings.CPUMaxKHz = old.CPUMaxKHz
 	}

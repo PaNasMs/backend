@@ -10,7 +10,7 @@ import (
 )
 
 func TestProviderScopesAndPKCE(t *testing.T) {
-	for provider, scope := range map[string]string{"github": "read:user", "dropbox": "account_info.read"} {
+	for provider, scope := range map[string]string{"onedrive": "User.Read", "github": "read:user", "dropbox": "account_info.read"} {
 		u, _ := url.Parse(AuthorizeProvider(provider, "id", "state", "nonce", "verifier"))
 		q := u.Query()
 		if q.Get("scope") != scope || q.Get("code_challenge_method") != "S256" || q.Get("code_challenge") == "" || q.Get("state") != "state" || q.Get("redirect_uri") != RedirectURI {

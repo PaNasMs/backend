@@ -109,7 +109,7 @@ func RefreshProvider(ctx context.Context, client *http.Client, provider, clientI
 		return token, validateGitHubToken(ctx, client, token)
 	}
 	c := Config(clientID, secret)
-	if provider == "dropbox" || provider == "github" {
+	if provider == "dropbox" || provider == "github" || provider == "onedrive" {
 		c = providerConfig(provider, clientID, secret)
 	} else if provider != "google" {
 		return nil, ErrReconnect

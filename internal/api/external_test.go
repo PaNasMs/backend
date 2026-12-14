@@ -238,7 +238,7 @@ func TestExternalSettingsPreserveSecretAndInvalidateFlows(t *testing.T) {
 	}
 	w = httptest.NewRecorder()
 	s.externalProviders(w, externalRequest("GET", "providers", ""))
-	if strings.TrimSpace(w.Body.String()) != `{"dropbox":{"enabled":false,"login":false},"github":{"enabled":false,"login":true},"google":{"enabled":false,"login":true}}` {
+	if strings.TrimSpace(w.Body.String()) != `{"dropbox":{"enabled":false,"login":false},"github":{"enabled":false,"login":true},"google":{"enabled":false,"login":true},"onedrive":{"enabled":false,"login":false}}` {
 		t.Fatal(w.Body.String())
 	}
 }
@@ -259,7 +259,7 @@ func TestExternalPasswordProofChecksIdentity(t *testing.T) {
 }
 
 func TestAdditionalProviderLinkingAndLogin(t *testing.T) {
-	for _, provider := range []string{"github", "dropbox"} {
+	for _, provider := range []string{"github", "dropbox", "onedrive"} {
 		t.Run(provider, func(t *testing.T) {
 			s, session := grantFixture(t)
 			if err := s.Store.SaveExternalConfig(provider, store.ExternalConfig{ClientID: "test", ClientSecret: "secret", Enabled: true, Revision: "v1"}); err != nil {
@@ -313,7 +313,7 @@ func TestAdditionalProviderLinkingAndLogin(t *testing.T) {
 					t.Fatal("unlinked identity accepted", w.Code)
 				}
 			} else if w.Code != 400 {
-				t.Fatal("Dropbox login accepted", w.Code)
+				t.Fatal(provider, "login accepted", w.Code)
 			}
 		})
 	}
@@ -330,7 +330,7 @@ func TestProviderIsolation(t *testing.T) {
 			t.Fatal("provider mix-up", action, w.Code)
 		}
 	}
-	for _, provider := range []string{"github", "dropbox"} {
+	for _, provider := range []string{"github", "dropbox", "onedrive"} {
 		r := externalRequest("POST", provider+"/start", `{"purpose":"grant"}`)
 		w := httptest.NewRecorder()
 		s.Handler().ServeHTTP(w, r)
@@ -346,7 +346,7 @@ func TestProviderIsolation(t *testing.T) {
 
 func TestProviderSettingsAreIndependent(t *testing.T) {
 	s, cookie, _ := externalFixture(t)
-	for _, provider := range []string{"github", "dropbox"} {
+	for _, provider := range []string{"github", "dropbox", "onedrive"} {
 		r := externalRequest("PUT", "settings/"+provider, `{"clientId":"example-client","clientSecret":"private-value","enabled":true}`)
 		r = r.WithContext(context.WithValue(r.Context(), identityKey{}, auth.Identity{Username: "alice", Role: "admin"}))
 		w := httptest.NewRecorder()

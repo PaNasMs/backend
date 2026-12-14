@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"slices"
 	"sort"
+	"time"
 )
 
 type releaseSet map[string][]Manifest
@@ -36,9 +37,10 @@ func (s lifecycle) readCatalog(ctx context.Context, src Manifest) (releaseSet, e
 		return nil, err
 	}
 	var doc struct {
-		ID            string
-		SchemaVersion int
-		Modules       []struct {
+		ID                  string
+		SchemaVersion       int
+		IssuedAt, ExpiresAt int64
+		Modules             []struct {
 			ID       string
 			Releases []Manifest
 		}
@@ -91,6 +93,11 @@ func (s lifecycle) readCatalog(ctx context.Context, src Manifest) (releaseSet, e
 			n, _ := compareVersions(text(releaseManifest(out[id][i]), "version"), text(releaseManifest(out[id][j]), "version"))
 			return n > 0
 		})
+	}
+	if doc.ID == "panasms-official" {
+		if err := s.acceptCatalog(raw, doc.IssuedAt, doc.ExpiresAt, time.Now().Unix()); err != nil {
+			return nil, err
+		}
 	}
 	return out, nil
 }

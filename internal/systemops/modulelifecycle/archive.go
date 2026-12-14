@@ -7,6 +7,7 @@ import (
 	"crypto/x509"
 	"encoding/hex"
 	"encoding/pem"
+	"errors"
 	"io"
 	"os"
 	"regexp"
@@ -217,6 +218,19 @@ func readPublicKey(directory, signer string, trustedUID uint32) (ed25519.PublicK
 	public, ok := parsed.(ed25519.PublicKey)
 	if !ok {
 		return nil, reject("Invalid module signing key")
+	}
+	revoked, err := readOwnedAt(dir, "revoked.sha256", trustedUID, 64<<10)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, err
+	}
+	digest := sha256.Sum256(block.Bytes)
+	for _, fingerprint := range strings.Fields(string(revoked)) {
+		if !catalogHash.MatchString(fingerprint) {
+			return nil, reject("Invalid module key revocation list")
+		}
+		if fingerprint == hex.EncodeToString(digest[:]) {
+			return nil, reject("Module signing key has been revoked")
+		}
 	}
 	return public, nil
 }

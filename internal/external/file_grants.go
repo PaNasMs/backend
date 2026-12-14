@@ -57,6 +57,9 @@ func exchangeFileGrant(ctx context.Context, client *http.Client, provider, clien
 		return Authorization{}, errors.New("File grant exchange failed")
 	}
 	granted, _ := token.Extra("scope").(string)
+	if provider == "onedrive" && token.Extra("scope") == nil {
+		granted = scope
+	}
 	scopes := map[string]bool{}
 	for _, value := range strings.Fields(granted) {
 		scopes[value] = true

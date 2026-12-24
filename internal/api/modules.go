@@ -8,6 +8,7 @@ import (
 	"mime"
 	"net/http"
 	"net/http/httputil"
+	"net/netip"
 	"net/url"
 	"os"
 	"panasms.local/backend/internal/auth"
@@ -109,12 +110,65 @@ func (s *Server) moduleAPI(w http.ResponseWriter, r *http.Request) {
 }
 
 const (
-	driveSyncBodyLimit = 6 << 20
-	driveSyncMaxActive = 4
-	driveSyncTimeout   = 2 * time.Minute
+	driveSyncPath           = "/api/v1/drive/sync"
+	drivePanelPath          = "/api/v1/module-api/drive"
+	driveSyncBodyLimit      = 6 << 20
+	driveSyncResponseLimit  = 8 << 20
+	driveSyncMaxActive      = 4
+	driveAuthorizeMaxActive = 16
+	driveAuthorizeTimeout   = 5 * time.Second
+	driveSyncTimeout        = 2 * time.Minute
 )
 
 var driveAuthorization = regexp.MustCompile(`^Bearer [a-f0-9]{64}$`)
+
+func driveTransportAllowed(r *http.Request) bool {
+	peer, err := netip.ParseAddrPort(r.RemoteAddr)
+	return r.TLS != nil || (err == nil && peer.Addr().Unmap().IsLoopback())
+}
+
+func (s *Server) authorizeDrive(w http.ResponseWriter, r *http.Request, authorization string) *http.Client {
+	if s.driveAuthorizeActive.Add(1) > driveAuthorizeMaxActive {
+		s.driveAuthorizeActive.Add(-1)
+		fail(w, http.StatusTooManyRequests, "Too many active Drive authorization requests")
+		return nil
+	}
+	defer s.driveAuthorizeActive.Add(-1)
+
+	if !modules.Enabled("drive") {
+		fail(w, http.StatusNotFound, "Drive module disabled")
+		return nil
+	}
+	client, err := s.ModuleClient("drive")
+	if err != nil {
+		fail(w, http.StatusServiceUnavailable, "Drive module unavailable")
+		return nil
+	}
+	// The transport dials a fixed socket regardless of any redirect target.
+	moduleClient := &http.Client{
+		Transport:     client.Transport,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+		Timeout:       driveAuthorizeTimeout,
+	}
+	req, _ := http.NewRequestWithContext(r.Context(), http.MethodPost, "http://module/authorize", nil)
+	req.Header.Set("Authorization", authorization)
+	resp, err := moduleClient.Do(req)
+	if err != nil {
+		fail(w, http.StatusServiceUnavailable, "Drive module unavailable")
+		return nil
+	}
+	resp.Body.Close()
+	switch resp.StatusCode {
+	case http.StatusNoContent:
+		moduleClient.Timeout = driveSyncTimeout
+		return moduleClient
+	case http.StatusUnauthorized, http.StatusForbidden:
+		fail(w, resp.StatusCode, "Drive device token rejected")
+	default:
+		fail(w, http.StatusServiceUnavailable, "Drive module unavailable")
+	}
+	return nil
+}
 
 func (s *Server) driveSync(w http.ResponseWriter, r *http.Request) {
 	authorization := r.Header.Values("Authorization")
@@ -135,8 +189,14 @@ func (s *Server) driveSync(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusRequestEntityTooLarge, "Drive sync request is too large")
 		return
 	}
-	if !modules.Enabled("drive") {
-		fail(w, http.StatusNotFound, "Drive module disabled")
+	for _, name := range []string{"Authorization", "Cookie", "Proxy-Authorization"} {
+		if _, exists := r.Trailer[name]; exists {
+			fail(w, http.StatusUnauthorized, "A Drive device token is required")
+			return
+		}
+	}
+	client := s.authorizeDrive(w, r, authorization[0])
+	if client == nil {
 		return
 	}
 	if s.driveSyncActive.Add(1) > driveSyncMaxActive {
@@ -148,10 +208,11 @@ func (s *Server) driveSync(w http.ResponseWriter, r *http.Request) {
 
 	conn := http.NewResponseController(w)
 	_ = conn.SetReadDeadline(time.Now().Add(time.Minute))
-	body := http.MaxBytesReader(w, r.Body, driveSyncBodyLimit)
-	raw, err := io.ReadAll(body)
-	body.Close()
-	_ = conn.SetReadDeadline(time.Time{})
+	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, driveSyncBodyLimit))
+	if err == nil {
+		w.Header().Del("Connection")
+		_ = conn.SetReadDeadline(time.Time{})
+	}
 	if errors.Is(err, os.ErrDeadlineExceeded) {
 		fail(w, http.StatusRequestTimeout, "Drive sync request body timed out")
 		return
@@ -170,27 +231,23 @@ func (s *Server) driveSync(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusUnauthorized, "A Drive device token is required")
 		return
 	}
-	client, err := s.ModuleClient("drive")
-	if err != nil {
-		fail(w, http.StatusServiceUnavailable, "Drive module unavailable")
-		return
-	}
 	req, _ := http.NewRequestWithContext(r.Context(), http.MethodPost, "http://module/sync", bytes.NewReader(raw))
 	req.Header.Set("Authorization", authorization[0])
 	req.Header.Set("Content-Type", "application/json")
-	moduleClient := *client
-	// The transport dials a fixed socket regardless of any redirect target.
-	moduleClient.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	moduleClient.Timeout = driveSyncTimeout
-	resp, err := moduleClient.Do(req)
+	resp, err := client.Do(req)
 	if err != nil {
 		fail(w, http.StatusServiceUnavailable, "Drive module unavailable")
 		return
 	}
 	defer resp.Body.Close()
 	mediaType, _, mediaErr := mime.ParseMediaType(resp.Header.Get("Content-Type"))
-	if mediaErr != nil || mediaType != "application/json" ||
-		resp.StatusCode < 200 || (resp.StatusCode >= 300 && resp.StatusCode < 400) {
+	if mediaErr != nil || mediaType != "application/json" || resp.StatusCode < 200 ||
+		(resp.StatusCode >= 300 && resp.StatusCode < 400) || resp.ContentLength > driveSyncResponseLimit {
+		fail(w, http.StatusBadGateway, "Invalid Drive module response")
+		return
+	}
+	reply, err := io.ReadAll(io.LimitReader(resp.Body, driveSyncResponseLimit+1))
+	if err != nil || len(reply) > driveSyncResponseLimit || !json.Valid(reply) {
 		fail(w, http.StatusBadGateway, "Invalid Drive module response")
 		return
 	}
@@ -198,7 +255,5 @@ func (s *Server) driveSync(w http.ResponseWriter, r *http.Request) {
 	defer conn.SetWriteDeadline(time.Time{})
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(resp.StatusCode)
-	if _, err := io.Copy(w, resp.Body); err != nil {
-		panic(http.ErrAbortHandler)
-	}
+	w.Write(reply)
 }

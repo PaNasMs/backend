@@ -1,9 +1,12 @@
 package api
 
 import (
+	"bufio"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -32,11 +35,16 @@ func driveRegistry(t *testing.T, enabled bool) {
 
 func driveRequest(path, body string) *http.Request {
 	r := httptest.NewRequest(http.MethodPost, "http://nas"+path, strings.NewReader(body))
+	r.RemoteAddr = "127.0.0.1:12345"
 	r.Header.Set("Origin", "http://nas")
 	r.Header.Set("X-PaNasMs-Request", "1")
 	r.Header.Set("Authorization", testDriveAuthorization)
 	r.Header.Set("Content-Type", "application/json")
 	return r
+}
+
+func driveAuthorizedResponse() *http.Response {
+	return &http.Response{StatusCode: http.StatusNoContent, Body: http.NoBody}
 }
 
 func TestDriveSyncForwardsOnlyDeviceRequest(t *testing.T) {
@@ -58,6 +66,17 @@ func TestDriveSyncForwardsOnlyDeviceRequest(t *testing.T) {
 				}
 				return &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
 					calls++
+					if r.URL.Path == "/authorize" {
+						if r.Method != http.MethodPost || r.URL.String() != "http://module/authorize" ||
+							len(r.Header) != 1 || r.Header.Get("Authorization") != testDriveAuthorization ||
+							r.Body != nil || len(r.Trailer) != 0 {
+							t.Error("unexpected authorization request")
+						}
+						if deadline, ok := r.Context().Deadline(); !ok || time.Until(deadline) > 5*time.Second {
+							t.Error("authorization request has no short deadline")
+						}
+						return driveAuthorizedResponse(), nil
+					}
 					if r.Method != http.MethodPost || r.URL.String() != "http://module/sync" {
 						t.Errorf("forwarded %s %s", r.Method, r.URL)
 					}
@@ -86,7 +105,7 @@ func TestDriveSyncForwardsOnlyDeviceRequest(t *testing.T) {
 			r.Header.Set("X-Forwarded-For", "192.0.2.1")
 			w := httptest.NewRecorder()
 			s.Handler().ServeHTTP(w, r)
-			if calls != 1 || w.Code != tc.status || w.Body.String() != tc.body {
+			if calls != 2 || w.Code != tc.status || w.Body.String() != tc.body {
 				t.Fatalf("got %d module calls and response %d %q", calls, w.Code, w.Body)
 			}
 			if w.Header().Get("Content-Type") != "application/json" || w.Header().Get("Set-Cookie") != "" ||
@@ -148,6 +167,9 @@ func TestDriveSyncBoundsRequestBody(t *testing.T) {
 	calls := 0
 	handler := (&Server{ModuleClient: func(string) (*http.Client, error) {
 		return &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			if r.URL.Path == "/authorize" {
+				return driveAuthorizedResponse(), nil
+			}
 			calls++
 			if r.ContentLength != driveSyncBodyLimit {
 				t.Errorf("forwarded %d bytes, want %d", r.ContentLength, driveSyncBodyLimit)
@@ -198,6 +220,17 @@ func TestDriveSyncFailsClosed(t *testing.T) {
 			Header:     http.Header{"Content-Type": {"text/html"}},
 			Body:       io.NopCloser(strings.NewReader("internal error")),
 		}},
+		{"malformed JSON module reply", true, 502, &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     http.Header{"Content-Type": {"application/json"}},
+			Body:       io.NopCloser(strings.NewReader("{")),
+		}},
+		{"oversize JSON module reply", true, 502, &http.Response{
+			StatusCode:    http.StatusOK,
+			ContentLength: -1,
+			Header:        http.Header{"Content-Type": {"application/json"}},
+			Body:          io.NopCloser(strings.NewReader("{}" + strings.Repeat(" ", driveSyncResponseLimit-1))),
+		}},
 		{"module redirect", true, 502, &http.Response{
 			StatusCode: http.StatusTemporaryRedirect,
 			Header:     http.Header{"Content-Type": {"application/json"}, "Location": {"/other"}},
@@ -211,11 +244,14 @@ func TestDriveSyncFailsClosed(t *testing.T) {
 					t.Fatal("disabled module was requested")
 				}
 				return &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
-					if r.URL.Path != "/sync" {
-						t.Fatalf("unexpected module request to %s", r.URL)
-					}
 					if tc.resp == nil {
 						return nil, errors.New("socket unavailable")
+					}
+					if r.URL.Path == "/authorize" {
+						return driveAuthorizedResponse(), nil
+					}
+					if r.URL.Path != "/sync" {
+						t.Fatalf("unexpected module request to %s", r.URL)
 					}
 					return tc.resp, nil
 				})}, nil
@@ -231,56 +267,178 @@ func TestDriveSyncFailsClosed(t *testing.T) {
 
 func TestDriveSyncLimitsConcurrentRequests(t *testing.T) {
 	driveRegistry(t, true)
-	started := make(chan struct{}, driveSyncMaxActive)
-	release := make(chan struct{}, driveSyncMaxActive)
-	defer close(release)
-	var calls atomic.Int32
-	handler := (&Server{ModuleClient: func(string) (*http.Client, error) {
-		return &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
-			if calls.Add(1) > driveSyncMaxActive {
-				return nil, errors.New("request escaped concurrency limit")
+	for _, tc := range []struct {
+		name      string
+		phase     string
+		limit     int
+		responded int
+	}{
+		{"authorization", "/authorize", driveAuthorizeMaxActive, http.StatusUnauthorized},
+		{"sync", "/sync", driveSyncMaxActive, http.StatusOK},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			started := make(chan struct{}, tc.limit)
+			release := make(chan struct{}, tc.limit)
+			defer close(release)
+			var calls atomic.Int32
+			handler := (&Server{ModuleClient: func(string) (*http.Client, error) {
+				return &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+					if r.URL.Path != tc.phase {
+						return driveAuthorizedResponse(), nil
+					}
+					if calls.Add(1) > int32(tc.limit) {
+						return nil, errors.New("request escaped concurrency limit")
+					}
+					started <- struct{}{}
+					<-release
+					return &http.Response{
+						StatusCode: tc.responded,
+						Header:     http.Header{"Content-Type": {"application/json"}},
+						Body:       io.NopCloser(strings.NewReader(`{}`)),
+					}, nil
+				})}, nil
+			}}).Handler()
+			done := make(chan int, tc.limit)
+			for range tc.limit {
+				go func() {
+					w := httptest.NewRecorder()
+					handler.ServeHTTP(w, driveRequest(driveSyncPath, "{}"))
+					done <- w.Code
+				}()
 			}
-			started <- struct{}{}
-			<-release
-			return &http.Response{
-				StatusCode: http.StatusOK,
-				Header:     http.Header{"Content-Type": {"application/json"}},
-				Body:       io.NopCloser(strings.NewReader(`{}`)),
-			}, nil
-		})}, nil
-	}}).Handler()
-	done := make(chan int, driveSyncMaxActive)
-	for range driveSyncMaxActive {
-		go func() {
+			deadline := time.After(5 * time.Second)
+			for range tc.limit {
+				select {
+				case <-started:
+				case <-deadline:
+					t.Fatal("Drive calls did not reach the module")
+				}
+			}
 			w := httptest.NewRecorder()
-			handler.ServeHTTP(w, driveRequest("/api/v1/drive/sync", "{}"))
-			done <- w.Code
-		}()
-	}
-	deadline := time.After(5 * time.Second)
-	for range driveSyncMaxActive {
-		select {
-		case <-started:
-		case <-deadline:
-			t.Fatal("Drive sync calls did not reach the module")
-		}
-	}
-	w := httptest.NewRecorder()
-	handler.ServeHTTP(w, driveRequest("/api/v1/drive/sync", "{}"))
-	if w.Code != http.StatusTooManyRequests || !json.Valid(w.Body.Bytes()) {
-		t.Errorf("got %d %q, want JSON with status 429", w.Code, w.Body)
-	}
-	for range driveSyncMaxActive {
-		release <- struct{}{}
-	}
-	for range driveSyncMaxActive {
-		select {
-		case status := <-done:
-			if status != http.StatusOK {
-				t.Errorf("active request returned %d", status)
+			handler.ServeHTTP(w, driveRequest(driveSyncPath, "{}"))
+			if w.Code != http.StatusTooManyRequests || !json.Valid(w.Body.Bytes()) {
+				t.Errorf("got %d %q, want JSON with status 429", w.Code, w.Body)
 			}
-		case <-deadline:
-			t.Fatal("Drive sync calls did not finish")
+			for range tc.limit {
+				release <- struct{}{}
+			}
+			for range tc.limit {
+				select {
+				case status := <-done:
+					if status != tc.responded {
+						t.Errorf("active request returned %d", status)
+					}
+				case <-deadline:
+					t.Fatal("Drive calls did not finish")
+				}
+			}
+		})
+	}
+}
+
+func TestDriveTransportRequiresTLSOrLoopback(t *testing.T) {
+	for _, path := range []string{driveSyncPath, drivePanelPath + "/pair"} {
+		for _, tc := range []struct {
+			name, scheme, peer string
+			status             int
+		}{
+			{"plaintext network", "http", "192.0.2.1:12345", http.StatusForbidden},
+			{"plaintext loopback", "http", "[::1]:12345", http.StatusUnauthorized},
+			{"TLS network", "https", "192.0.2.1:12345", http.StatusUnauthorized},
+		} {
+			t.Run(path+"/"+tc.name, func(t *testing.T) {
+				handler := (&Server{Secure: tc.scheme == "https"}).Handler()
+				r := httptest.NewRequest(http.MethodPost, tc.scheme+"://nas"+path, nil)
+				r.RemoteAddr = tc.peer
+				r.Header.Set("Origin", tc.scheme+"://nas")
+				r.Header.Set("X-PaNasMs-Request", "1")
+				r.Header.Set("X-Forwarded-Proto", "https")
+				r.Header.Set("X-Forwarded-For", "127.0.0.1")
+				w := httptest.NewRecorder()
+				handler.ServeHTTP(w, r)
+				if w.Code != tc.status {
+					t.Fatalf("got %d %q, want %d", w.Code, w.Body, tc.status)
+				}
+			})
 		}
+	}
+}
+
+type unreadDriveBody struct{ t *testing.T }
+
+func (b unreadDriveBody) Read([]byte) (int, error) {
+	b.t.Error("request body read before successful authorization")
+	return 0, io.EOF
+}
+func (unreadDriveBody) Close() error { return nil }
+
+func TestDrivePreflightRejectsBeforeReadingBody(t *testing.T) {
+	driveRegistry(t, true)
+	for _, tc := range []struct {
+		reply, want int
+	}{
+		{http.StatusUnauthorized, http.StatusUnauthorized},
+		{http.StatusForbidden, http.StatusForbidden},
+		{http.StatusOK, http.StatusServiceUnavailable},
+		{http.StatusTemporaryRedirect, http.StatusServiceUnavailable},
+	} {
+		t.Run(http.StatusText(tc.reply), func(t *testing.T) {
+			authorize := 0
+			handler := (&Server{ModuleClient: func(string) (*http.Client, error) {
+				return &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+					authorize++
+					if r.URL.Path != "/authorize" {
+						t.Fatalf("unexpected module request to %s", r.URL)
+					}
+					return &http.Response{
+						StatusCode: tc.reply, Body: http.NoBody,
+						Header: http.Header{"Location": {"/sync"}, "Set-Cookie": {"ignored=1"}},
+					}, nil
+				})}, nil
+			}}).Handler()
+			r := driveRequest(driveSyncPath, "{}")
+			r.Body = unreadDriveBody{t}
+			w := httptest.NewRecorder()
+			handler.ServeHTTP(w, r)
+			if w.Code != tc.want || authorize != 1 || !json.Valid(w.Body.Bytes()) ||
+				w.Header().Get("Set-Cookie") != "" || w.Header().Get("Location") != "" {
+				t.Fatalf("got %d %q with %d module requests", w.Code, w.Body, authorize)
+			}
+		})
+	}
+}
+
+func TestDrivePreflightClosesUnreadHTTPBody(t *testing.T) {
+	driveRegistry(t, true)
+	server := httptest.NewServer((&Server{ModuleClient: func(string) (*http.Client, error) {
+		return &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			return &http.Response{StatusCode: http.StatusUnauthorized, Body: http.NoBody}, nil
+		})}, nil
+	}}).Handler())
+	defer server.Close()
+	conn, err := net.DialTimeout("tcp", server.Listener.Addr().String(), 5*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	if err := conn.SetDeadline(time.Now().Add(5 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fmt.Fprintf(conn, "POST %s HTTP/1.1\r\nHost: nas\r\nOrigin: http://nas\r\nX-PaNasMs-Request: 1\r\nAuthorization: %s\r\nContent-Type: application/json\r\nContent-Length: 2\r\n\r\n", driveSyncPath, testDriveAuthorization); err != nil {
+		t.Fatal(err)
+	}
+	response, err := http.ReadResponse(bufio.NewReader(conn), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusUnauthorized || !response.Close {
+		t.Fatalf("got status %d and connection close %v", response.StatusCode, response.Close)
+	}
+	if _, err := io.Copy(io.Discard, response.Body); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := conn.Read(make([]byte, 1)); !errors.Is(err, io.EOF) {
+		t.Fatalf("connection remained open for unread request body: %v", err)
 	}
 }

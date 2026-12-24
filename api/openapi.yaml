@@ -8,10 +8,13 @@ paths:
       operationId: syncDriveDevice
       description: >
         Send a Drive module operation over HTTPS with certificate verification.
+        Plain HTTP is accepted only from a direct loopback peer, such as a
+        local TLS reverse proxy.
         Use one Drive device bearer token, exactly 64 lowercase hexadecimal
         characters after the Bearer scheme. Cookies and query parameters are
-        rejected. The Origin must match the scheme and host presented to the
-        core. The Drive module defines the request and response fields.
+        rejected. The module checks the token before the core reads the request
+        body. The Origin must match the scheme and host presented to the core.
+        The Drive module defines the request and response fields.
       security:
       - driveDevice: []
       parameters:
@@ -31,19 +34,19 @@ paths:
             schema: {type: object}
       responses:
         '200':
-          description: Drive module result. File data uses base64.
+          description: Drive module JSON result up to 8 MiB. File data uses base64.
           content:
             application/json:
               schema: {type: object}
         '400': {description: Malformed JSON or query parameters}
         '401': {description: Missing or rejected device credential}
-        '403': {description: Invalid request origin or required header}
+        '403': {description: Transport, origin, required header, or device permission rejected}
         '404': {description: Drive module disabled or requested item missing}
         '408': {description: Request body timed out}
         '413': {description: Request exceeds 6 MiB}
         '415': {description: Expected application/json}
-        '429': {description: Too many active Drive sync requests}
-        '502': {description: Invalid module reply}
+        '429': {description: Too many active Drive authorizations or sync requests}
+        '502': {description: Invalid module reply or reply exceeds 8 MiB}
         '503': {description: Drive module unavailable or system under maintenance}
         default:
           description: Drive module error

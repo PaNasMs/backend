@@ -191,7 +191,7 @@ func (s *Server) Handler() http.Handler {
 			}
 			if (r.URL.Path == driveSyncPath || r.URL.Path == drivePanelPath ||
 				strings.HasPrefix(r.URL.Path, drivePanelPath+"/")) && !driveTransportAllowed(r) {
-				fail(w, http.StatusForbidden, "Drive requires HTTPS")
+				fail(w, http.StatusForbidden, "Drive requires HTTPS outside a direct local connection")
 				return
 			}
 			if r.Method != "GET" && r.Method != "HEAD" {

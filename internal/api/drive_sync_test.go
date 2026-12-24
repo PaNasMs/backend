@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"panasms.local/backend/internal/auth"
 	"panasms.local/backend/internal/modules"
 )
 
@@ -27,16 +28,20 @@ func driveRegistry(t *testing.T, enabled bool) {
 	old := modules.Root
 	modules.Root = t.TempDir()
 	t.Cleanup(func() { modules.Root = old })
-	registry := `{"drive":{"id":"drive","enabled":` + strconv.FormatBool(enabled) + `}}`
+	registry := `{"drive":{"id":"drive","memberAccess":true,"enabled":` + strconv.FormatBool(enabled) + `}}`
 	if err := os.WriteFile(filepath.Join(modules.Root, "registry.json"), []byte(registry), 0600); err != nil {
 		t.Fatal(err)
 	}
 }
 
 func driveRequest(path, body string) *http.Request {
-	r := httptest.NewRequest(http.MethodPost, "http://nas"+path, strings.NewReader(body))
+	return driveRequestAt("http://nas", path, body)
+}
+
+func driveRequestAt(origin, path, body string) *http.Request {
+	r := httptest.NewRequest(http.MethodPost, origin+path, strings.NewReader(body))
 	r.RemoteAddr = "127.0.0.1:12345"
-	r.Header.Set("Origin", "http://nas")
+	r.Header.Set("Origin", origin)
 	r.Header.Set("X-PaNasMs-Request", "1")
 	r.Header.Set("Authorization", testDriveAuthorization)
 	r.Header.Set("Content-Type", "application/json")
@@ -60,7 +65,7 @@ func TestDriveSyncForwardsOnlyDeviceRequest(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			calls := 0
-			s := &Server{ModuleClient: func(id string) (*http.Client, error) {
+			s := &Server{Secure: true, ModuleClient: func(id string) (*http.Client, error) {
 				if id != "drive" {
 					t.Fatalf("requested module %q", id)
 				}
@@ -99,7 +104,7 @@ func TestDriveSyncForwardsOnlyDeviceRequest(t *testing.T) {
 					}, nil
 				})}, nil
 			}}
-			r := driveRequest("/api/v1/drive/sync", request)
+			r := driveRequestAt("https://nas", driveSyncPath, request)
 			r.Header.Set("X-PaNasMs-Role", "admin")
 			r.Header.Set("X-PaNasMs-User", "someone")
 			r.Header.Set("X-Forwarded-For", "192.0.2.1")
@@ -336,24 +341,128 @@ func TestDriveSyncLimitsConcurrentRequests(t *testing.T) {
 	}
 }
 
-func TestDriveTransportRequiresTLSOrLoopback(t *testing.T) {
-	for _, path := range []string{driveSyncPath, drivePanelPath + "/pair"} {
+func TestDriveLocalHTTPAndRemoteHTTPS(t *testing.T) {
+	driveRegistry(t, true)
+	s := testServer(t)
+	id := auth.Identity{Username: "alice", UID: 1000, Role: "user", Epoch: "epoch"}
+	token, err := s.Store.Session(id.Username)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = s.Store.SessionDetails(token, id.UID, id.Epoch, "", "test"); err != nil {
+		t.Fatal(err)
+	}
+	s.Agent = &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+		return externalJSON(200, id), nil
+	})}
+	s.ModuleClient = func(name string) (*http.Client, error) {
+		if name != "drive" {
+			t.Fatalf("unexpected module %q", name)
+		}
+		return &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			switch r.URL.Path {
+			case "/authorize":
+				return driveAuthorizedResponse(), nil
+			case "/panel", "/devices":
+				if r.URL.Query().Get("user") != id.Username || r.Header.Get("Cookie") != "" {
+					t.Fatal("invalid panel identity")
+				}
+			case "/sync":
+				if r.Header.Get("Authorization") != testDriveAuthorization {
+					t.Fatal("missing device token")
+				}
+			default:
+				t.Fatalf("unexpected module path %q", r.URL.Path)
+			}
+			return externalJSON(200, map[string]bool{"ok": true}), nil
+		})}, nil
+	}
+
+	const panel = drivePanelPath + "/"
+	for _, scheme := range []string{"http", "https"} {
+		s.Secure = scheme == "https"
+		handler := s.Handler()
+		peer, other := "192.168.10.8:12345", "https"
+		if s.Secure {
+			peer, other = "192.0.2.1:12345", "http"
+		}
 		for _, tc := range []struct {
-			name, scheme, peer string
-			status             int
+			method, path, origin string
+			authenticated        bool
+			status               int
 		}{
-			{"plaintext network", "http", "192.0.2.1:12345", http.StatusForbidden},
-			{"plaintext loopback", "http", "[::1]:12345", http.StatusUnauthorized},
-			{"TLS network", "https", "192.0.2.1:12345", http.StatusUnauthorized},
+			{"GET", panel + "panel", "", true, 200},
+			{"GET", panel + "panel", "", false, 401},
+			{"POST", panel + "devices", scheme, true, 200},
+			{"POST", panel + "devices", scheme, false, 401},
+			{"POST", panel + "devices", other, true, 403},
+			{"POST", driveSyncPath, scheme, true, 200},
+			{"POST", driveSyncPath, scheme, false, 401},
+			{"POST", driveSyncPath, other, true, 403},
 		} {
-			t.Run(path+"/"+tc.name, func(t *testing.T) {
-				handler := (&Server{Secure: tc.scheme == "https"}).Handler()
-				r := httptest.NewRequest(http.MethodPost, tc.scheme+"://nas"+path, nil)
+			t.Run(scheme+tc.path+"/"+http.StatusText(tc.status), func(t *testing.T) {
+				r := httptest.NewRequest(tc.method, scheme+"://nas"+tc.path, nil)
+				r.RemoteAddr = peer
+				if tc.method == "POST" {
+					r.Body = io.NopCloser(strings.NewReader("{}"))
+					r.ContentLength = 2
+					r.Header.Set("Content-Type", "application/json")
+					r.Header.Set("X-PaNasMs-Request", "1")
+					r.Header.Set("Origin", tc.origin+"://nas")
+				}
+				if tc.authenticated {
+					if tc.path == driveSyncPath {
+						r.Header.Set("Authorization", testDriveAuthorization)
+					} else {
+						r.AddCookie(&http.Cookie{Name: "panasms_session", Value: token})
+					}
+				}
+				w := httptest.NewRecorder()
+				handler.ServeHTTP(w, r)
+				if w.Code != tc.status {
+					t.Fatalf("got %d %q, want %d", w.Code, w.Body, tc.status)
+				}
+			})
+		}
+	}
+}
+
+func TestDriveTransportBoundary(t *testing.T) {
+	for _, tc := range []struct {
+		name, scheme, peer, header, value string
+		status                            int
+	}{
+		{"loopback", "http", "[::1]:12345", "", "", 401},
+		{"private 10", "http", "10.0.0.1:12345", "", "", 401},
+		{"private 172", "http", "172.31.255.254:12345", "", "", 401},
+		{"private 192", "http", "192.168.0.11:12345", "", "", 401},
+		{"mapped private", "http", "[::ffff:10.0.0.1]:12345", "", "", 401},
+		{"unique local", "http", "[fd00::1]:12345", "", "", 401},
+		{"remote IPv4", "http", "192.0.2.1:12345", "", "", 403},
+		{"remote IPv6", "http", "[2001:db8::1]:12345", "", "", 403},
+		{"outside private", "http", "172.32.0.1:12345", "", "", 403},
+		{"link-local", "http", "[fe80::1]:12345", "", "", 403},
+		{"bad peer", "http", "not-an-address", "", "", 403},
+		{"spoofed private", "http", "192.0.2.1:12345", "X-Forwarded-For", "10.0.0.1", 403},
+		{"proxy address", "http", "10.0.0.1:12345", "X-Forwarded-For", "127.0.0.1", 403},
+		{"proxy scheme", "http", "10.0.0.1:12345", "X-Forwarded-Proto", "https", 403},
+		{"proxy host", "http", "10.0.0.1:12345", "X-Forwarded-Host", "", 403},
+		{"proxy real IP", "http", "[fd00::1]:12345", "X-Real-IP", "10.0.0.1", 403},
+		{"proxy via", "http", "192.168.1.1:12345", "Via", "1.1 upstream", 403},
+		{"loopback proxy", "http", "127.0.0.1:12345", "Forwarded", "for=127.0.0.1;proto=https", 403},
+		{"TLS proxy", "https", "10.0.0.1:12345", "X-Forwarded-For", "192.0.2.1", 401},
+	} {
+		handler := (&Server{Secure: tc.scheme == "https"}).Handler()
+		for _, path := range []string{driveSyncPath, drivePanelPath + "/devices"} {
+			t.Run(tc.name+path, func(t *testing.T) {
+				origin := tc.scheme + "://nas"
+				r := httptest.NewRequest(http.MethodPost, origin+path, nil)
 				r.RemoteAddr = tc.peer
-				r.Header.Set("Origin", tc.scheme+"://nas")
+				r.Header.Set("Origin", origin)
 				r.Header.Set("X-PaNasMs-Request", "1")
-				r.Header.Set("X-Forwarded-Proto", "https")
-				r.Header.Set("X-Forwarded-For", "127.0.0.1")
+				if tc.header != "" {
+					r.Header.Set(tc.header, tc.value)
+				}
 				w := httptest.NewRecorder()
 				handler.ServeHTTP(w, r)
 				if w.Code != tc.status {

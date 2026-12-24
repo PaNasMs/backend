@@ -3,6 +3,53 @@ info:
   title: PaNasMs prototype API
   version: 0.2.6
 paths:
+  /api/v1/drive/sync:
+    post:
+      operationId: syncDriveDevice
+      description: >
+        Send a Drive module operation over HTTPS with certificate verification.
+        Use one Drive device bearer token, exactly 64 lowercase hexadecimal
+        characters after the Bearer scheme. Cookies and query parameters are
+        rejected. The Origin must match the scheme and host presented to the
+        core. The Drive module defines the request and response fields.
+      security:
+      - driveDevice: []
+      parameters:
+      - name: Origin
+        in: header
+        required: true
+        schema: {type: string}
+      - name: X-PaNasMs-Request
+        in: header
+        required: true
+        schema: {type: string, const: '1'}
+      requestBody:
+        required: true
+        description: JSON request up to 6 MiB.
+        content:
+          application/json:
+            schema: {type: object}
+      responses:
+        '200':
+          description: Drive module result. File data uses base64.
+          content:
+            application/json:
+              schema: {type: object}
+        '400': {description: Malformed JSON or query parameters}
+        '401': {description: Missing or rejected device credential}
+        '403': {description: Invalid request origin or required header}
+        '404': {description: Drive module disabled or requested item missing}
+        '408': {description: Request body timed out}
+        '413': {description: Request exceeds 6 MiB}
+        '415': {description: Expected application/json}
+        '429': {description: Too many active Drive sync requests}
+        '502': {description: Invalid module reply}
+        '503': {description: Drive module unavailable or system under maintenance}
+        default:
+          description: Drive module error
+          content:
+            application/json:
+              schema: {type: object}
   /api/v1/external/providers:
     get:
       operationId: getExternalProviders
@@ -3797,3 +3844,6 @@ components:
       type: apiKey
       in: cookie
       name: panasms_session
+    driveDevice:
+      type: http
+      scheme: bearer

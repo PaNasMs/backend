@@ -31,6 +31,7 @@ type Server struct {
 	homeState             atomic.Pointer[homeSnapshot]
 	transfers             sync.Map
 	transferID            atomic.Uint64
+	driveSyncActive       atomic.Int32
 	deliveryMu            sync.Mutex
 	catalogOnce           sync.Once
 	catalog               *notify.Catalog
@@ -197,6 +198,7 @@ func (s *Server) Handler() http.Handler {
 	})
 	r.Post("/api/v1/notification-telegram-relay", s.telegramLinkRelay)
 	r.Post("/api/v1/login", s.login)
+	r.Post("/api/v1/drive/sync", s.driveSync)
 	r.Get("/api/v1/external/providers", s.externalProviders)
 	r.Post("/api/v1/external/{provider}/start", s.externalStart)
 	r.Post("/api/v1/external/{provider}/poll", s.externalPoll)

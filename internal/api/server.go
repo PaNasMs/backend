@@ -31,6 +31,8 @@ type Server struct {
 	homeState             atomic.Pointer[homeSnapshot]
 	transfers             sync.Map
 	transferID            atomic.Uint64
+	driveSyncActive       atomic.Int32
+	driveAuthorizeActive  atomic.Int32
 	deliveryMu            sync.Mutex
 	catalogOnce           sync.Once
 	catalog               *notify.Catalog
@@ -157,6 +159,15 @@ func (s *Server) Handler() http.Handler {
 	r := chi.NewRouter()
 	r.Use(func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Method == http.MethodPost && r.URL.Path == driveSyncPath {
+				// Stop HTTP/1.x from draining an unread request body on early rejection.
+				w.Header().Set("Connection", "close")
+				defer func() {
+					if w.Header().Get("Connection") == "close" {
+						_ = http.NewResponseController(w).SetReadDeadline(time.Now())
+					}
+				}()
+			}
 			passive := r.Method == http.MethodGet && (r.URL.Path == "/api/v1/health" || r.URL.Path == "/api/v1/events" || r.URL.Path == "/api/v1/module-api/containers/events" || r.URL.Path == "/api/v1/module-api/backup/state")
 			if strings.HasPrefix(r.URL.Path, "/api/") && !passive {
 				release, err := maintenance.Acquire()
@@ -178,6 +189,11 @@ func (s *Server) Handler() http.Handler {
 			if strings.HasPrefix(r.URL.Path, "/api/") {
 				w.Header().Set("Cache-Control", "no-store")
 			}
+			if (r.URL.Path == driveSyncPath || r.URL.Path == drivePanelPath ||
+				strings.HasPrefix(r.URL.Path, drivePanelPath+"/")) && !driveTransportAllowed(r) {
+				fail(w, http.StatusForbidden, "Drive requires HTTPS")
+				return
+			}
 			if r.Method != "GET" && r.Method != "HEAD" {
 				scheme := "http"
 				if s.Secure {
@@ -197,6 +213,7 @@ func (s *Server) Handler() http.Handler {
 	})
 	r.Post("/api/v1/notification-telegram-relay", s.telegramLinkRelay)
 	r.Post("/api/v1/login", s.login)
+	r.Post(driveSyncPath, s.driveSync)
 	r.Get("/api/v1/external/providers", s.externalProviders)
 	r.Post("/api/v1/external/{provider}/start", s.externalStart)
 	r.Post("/api/v1/external/{provider}/poll", s.externalPoll)

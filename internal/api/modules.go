@@ -123,8 +123,26 @@ const (
 var driveAuthorization = regexp.MustCompile(`^Bearer [a-f0-9]{64}$`)
 
 func driveTransportAllowed(r *http.Request) bool {
+	if r.TLS != nil {
+		return true
+	}
 	peer, err := netip.ParseAddrPort(r.RemoteAddr)
-	return r.TLS != nil || (err == nil && peer.Addr().Unmap().IsLoopback())
+	if err != nil {
+		return false
+	}
+	addr := peer.Addr().Unmap()
+	if !addr.IsLoopback() && !addr.IsPrivate() {
+		return false
+	}
+	// A proxy on the LAN may carry public traffic. Forwarding headers
+	// disqualify plain HTTP and never establish the peer or transport.
+	for key := range r.Header {
+		name := strings.ToLower(key)
+		if name == "forwarded" || name == "via" || name == "x-real-ip" || strings.HasPrefix(name, "x-forwarded-") {
+			return false
+		}
+	}
+	return true
 }
 
 func (s *Server) authorizeDrive(w http.ResponseWriter, r *http.Request, authorization string) *http.Client {
